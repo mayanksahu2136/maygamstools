@@ -1,5 +1,11 @@
 FROM python:3.11
 
+# Install system packages required for PDF conversion
+RUN apt-get update && apt-get install -y \
+    poppler-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create non-root user
 RUN useradd -m -u 1000 user
 
 USER user
