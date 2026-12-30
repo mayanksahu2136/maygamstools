@@ -1,0 +1,5 @@
+# Environment variables example for local development with Wrangler.
+# Copy to .dev.vars if you add optional overrides locally. Never commit .dev.vars.
+# No API keys, tokens, or paid credentials are required for the Cloudflare Free Plan setup.
+
+ENVIRONMENT=development

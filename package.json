@@ -1,0 +1,24 @@
+{
+  "name": "maygamstools",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build:frontend": "npm --prefix frontend run build",
+    "build": "npm run build:frontend",
+    "dev": "npx wrangler dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "types": "npx wrangler types worker-configuration.d.ts",
+    "typecheck": "npx tsc --noEmit",
+    "deploy": "npm run build:frontend && npx wrangler deploy",
+    "deploy:dry-run": "npm run build:frontend && npx wrangler deploy --dry-run",
+    "lint:frontend": "npm --prefix frontend run lint"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "wrangler": "^4.177.0"
+  }
+}

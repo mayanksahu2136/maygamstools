@@ -1,9 +1,24 @@
 <?xml version="1.0" encoding="UTF-8"?>
-
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-
   <url>
-    <loc>https://maygamstools.vercel.app/</loc>
+    <loc>https://maygamstools.maygam.workers.dev/</loc>
   </url>
-
+  <url>
+    <loc>https://maygamstools.maygam.workers.dev/tools/pdf-to-image</loc>
+  </url>
+  <url>
+    <loc>https://maygamstools.maygam.workers.dev/tools/image-to-pdf</loc>
+  </url>
+  <url>
+    <loc>https://maygamstools.maygam.workers.dev/tools/image-resizer</loc>
+  </url>
+  <url>
+    <loc>https://maygamstools.maygam.workers.dev/tools/background-remover</loc>
+  </url>
+  <url>
+    <loc>https://maygamstools.maygam.workers.dev/tools/photo-enhancer</loc>
+  </url>
+  <url>
+    <loc>https://maygamstools.maygam.workers.dev/ppt-resizer</loc>
+  </url>
 </urlset>
