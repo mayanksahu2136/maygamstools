@@ -61,6 +61,7 @@ jobs:
       - name: Verify existing Cloudflare Worker still typechecks
         run: |
           npm ci
+          npm run types
           npm run typecheck
 
   aws-core-arm64-build:
