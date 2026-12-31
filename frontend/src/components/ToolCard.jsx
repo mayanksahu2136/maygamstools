@@ -9,9 +9,11 @@ export default function ToolCard({
   const badgeClass =
     status === "Live"
       ? "bg-green-500/20 text-green-400"
-      : status === "Partial"
-        ? "bg-yellow-500/20 text-yellow-400"
-        : "bg-red-500/20 text-red-400";
+      : status === "AWS AI"
+        ? "bg-purple-500/20 text-purple-300"
+        : status === "Partial"
+          ? "bg-yellow-500/20 text-yellow-400"
+          : "bg-red-500/20 text-red-400";
 
   return (
     <Link to={path}>

@@ -18,7 +18,64 @@ export async function parseApiError(response, fallbackMessage) {
 }
 
 export async function apiFetch(path, options = {}) {
-  const url = path.startsWith("http") ? path : `${API_URL}${path.startsWith("/") ? path : `/${path}`}`;
+  const url = path.startsWith("http")
+    ? path
+    : `${API_URL}${path.startsWith("/") ? path : `/${path}`}`;
   // Never manually set Content-Type for FormData requests so the browser adds the multipart boundary.
   return fetch(url, options);
+}
+
+export async function apiJson(path, body, method = "POST") {
+  const response = await apiFetch(path, {
+    method,
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data?.detail || data?.error || `Request failed (${response.status})`);
+  }
+  return data;
+}
+
+/**
+ * Requests a short-lived S3 presigned PUT URL from API Gateway/Lambda,
+ * then uploads the raw file directly to private S3 (bypassing API Gateway 10 MB limit).
+ */
+export async function uploadFileToS3(file, category) {
+  const meta = await apiJson("/upload-url", {
+    filename: file.name,
+    category,
+    content_type: file.type || undefined,
+    file_size: file.size,
+  });
+
+  const putResp = await fetch(meta.upload_url, {
+    method: "PUT",
+    headers: { "Content-Type": meta.content_type },
+    body: file,
+  });
+
+  if (!putResp.ok) {
+    throw new Error(`Upload to storage failed (HTTP ${putResp.status})`);
+  }
+
+  return meta.key;
+}
+
+/**
+ * Polls an asynchronous AWS AI job stored in S3 until completed or failed.
+ */
+export async function pollJobStatus(jobId, onProgress, maxWaitMs = 240_000) {
+  const started = Date.now();
+  while (Date.now() - started < maxWaitMs) {
+    const data = await apiJson(`/jobs/${jobId}`, undefined, "GET");
+    onProgress?.(data);
+    if (data.status === "completed") return data;
+    if (data.status === "failed") {
+      throw new Error(data.detail || "AI job failed");
+    }
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  throw new Error("Processing timed out. Please try a smaller image.");
 }

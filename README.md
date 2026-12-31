@@ -1,116 +1,88 @@
 # MayGamsTools
 
-**MayGamsTools** is a free web toolkit for PDF, image, and PowerPoint processing, deployed exclusively on the **Cloudflare Free Plan** ($0/month) using **Cloudflare Workers + Static Assets** with same-origin `/api/*` routing.
+**MayGamsTools** is a full-stack web toolkit for PDF, image, and PowerPoint processing.
 
-- **Live URL:** https://maygamstools.maygam.workers.dev/
-- **API Health:** https://maygamstools.maygam.workers.dev/api/health
-- **Hosting:** Cloudflare Free Plan only (Workers + Static Assets, zero paid subscriptions, zero billing-based services, zero R2 enabled)
+- **Current Live Deployment (untouched until AWS passes all tests):** https://maygamstools.maygam.workers.dev/ (Cloudflare Free Plan)
+- **Target AWS Architecture (prepared under `aws-backend/` + `amplify.yml`):** Region `ap-south-1` (Mumbai), strictly designed for the **AWS Free Account Plan** (no EC2, NAT Gateway, ALB/NLB, RDS, paid WAF, or account upgrade).
 - **Source Repository:** https://github.com/mayanksahu2136/maygamstools
 
 ---
 
-## Tool Status on Cloudflare Free Plan
+## Tool Capabilities
 
-| Tool | Route | API Endpoint | Status | How It Runs |
-| --- | --- | --- | --- | --- |
-| **PDF to Image** | `/tools/pdf-to-image` | `POST /api/pdf-to-img` | **WORKING** | Browser engine using locally bundled Mozilla PDF.js (`pdfjs-dist`) at 150 DPI. Server endpoint returns HTTP `501` because Poppler/`pdftoppm` cannot run in Workers Free (10 ms CPU limit). |
-| **Image to PDF** | `/tools/image-to-pdf` | `POST /api/img-to-pdf` | **WORKING** | Worker endpoint embeds raw JPEG bytes directly into valid PDF 1.4 (`/Filter /DCTDecode`, zero re-encoding). PNG/WEBP and large batches (>25 MB total) run in the browser via `pdf-lib`. |
-| **Image Resizer** | `/tools/image-resizer` | `POST /api/image-resizer` | **WORKING** | Browser engine using HTML5 Canvas (exact dimensions or iterative target JPEG KB/MB). Server endpoint returns HTTP `501` (pixel resampling exceeds 10 ms Worker CPU). |
-| **PPT Resizer** | `/ppt-resizer` | `POST /api/ppt-resizer` | **WORKING** | Original `backend/routers/ppt_resizer.py` was empty. Worker surgically updates `ppt/presentation.xml` `<p:sldSz>` (EMU) with zero media recompression for files ≤ 10 MB; browser `JSZip` handles 10–95 MB. |
-| **AI Photo Enhancer** | `/tools/photo-enhancer` | `POST /api/photo-enhancer` | **PARTIALLY WORKING** | Real-ESRGAN & GFPGAN are **NOT supported** on Cloudflare Free Plan (no GPU, 10 ms Worker CPU, no free Workers AI upscaling model; legacy `photo_enhancer.py` was also a Pillow `LANCZOS` placeholder). Standard non-AI 2x/4x Canvas upscaling works and is clearly labeled. |
-| **Background Remover** | `/tools/background-remover` | `POST /api/remove-background` | **NOT SUPPORTED ON FREE PLAN** | `rembg`, `onnxruntime`, and `u2net.onnx` (~176 MB) cannot run in Workers Free (10 ms CPU, 128 MB RAM, 64 MiB bundle limit), and no background-removal model exists in the account's free Workers AI catalog. Endpoint validates uploads and returns honest HTTP `501`. |
+| Tool | Route | AWS Backend Engine | Cloudflare Fallback |
+| --- | --- | --- | --- |
+| **Image Resizer** | `/tools/image-resizer` | Lambda (Pillow Lanczos): JPG/PNG/WebP, aspect ratio lock, percentage, custom px, 7 social presets, target KB/MB compression, quality slider, before/after preview & size delta | HTML5 Canvas (all upgraded options supported client-side) |
+| **PDF to Image** | `/tools/pdf-to-image` | Lambda (PyMuPDF — zero Poppler binary): PNG/JPG/JPEG, 100–300 DPI, individual S3 presigned downloads | Bundled Mozilla PDF.js (`pdfjs-dist`, no external CDN) |
+| **Image to PDF** | `/tools/image-to-pdf` | Lambda (Pillow, EXIF-aware): multi-image reordering, Fit/A4/Letter, Auto/Portrait/Landscape | `pdf-lib` (+ Worker direct JPEG→PDF) |
+| **PPT Resizer** | `/ppt-resizer` | Lambda (`python-pptx` + ZIP CRC integrity validation): 16:9, 4:3, A4, custom 0.1–56 in | Worker surgical XML patch (≤10 MB) / JSZip (10–95 MB) |
+| **Background Remover** | `/tools/background-remover` | Optional async Lambda Container (ONNX Runtime CPU: `u2netp` / `isnet-general-use`, transparent PNG, white, or custom color) — gated by `EnableAiContainer` | Honest `501` Free Plan notice (never fakes removal) |
+| **AI Photo Enhancer** | `/tools/photo-enhancer` | Optional async Lambda Container (Real-ESRGAN x4plus ONNX tiled 2x/4x + optional GFPGAN v1.4 ONNX face restoration + bilateral denoise + unsharp mask) — gated by `EnableAiContainer` | Honest notice + clearly labeled non-AI 2x/4x Canvas upscale |
 
 ---
 
-## Architecture
+## AWS Architecture (`ap-south-1`, Free-Plan-Safe)
 
 ```text
-Browser (React 19 + Vite + Tailwind CSS)
-   │
-   ├── Static Assets (/) — Cloudflare Workers Static Assets (SPA fallback, free & unlimited)
-   │      ├── pdfjs-dist (bundled PDF.js worker — no external CDN)
-   │      ├── pdf-lib (PNG/WEBP & large Image→PDF)
-   │      ├── HTML5 Canvas (Image Resizer & non-AI standard upscale)
-   │      └── JSZip (large PPTX resize)
-   │
-   └── Same-Origin API (/api/*) — Cloudflare Worker (Free Plan: 10 ms CPU / 128 MB RAM / 100k req/day)
-          ├── GET  /api/health
-          ├── GET  /api/tools
-          ├── POST /api/img-to-pdf          (Direct raw JPEG → PDF 1.4)
-          ├── POST /api/ppt-resizer         (Surgical ppt/presentation.xml resize, ≤ 10 MB)
-          ├── POST /api/pdf-to-img          (Validates + honest HTTP 501)
-          ├── POST /api/image-resizer       (Validates + honest HTTP 501)
-          ├── POST /api/remove-background   (Validates + honest HTTP 501)
-          ├── POST /api/photo-enhancer      (Validates + honest HTTP 501)
-          └── GET  /api/download/:filename  (Path-safe check + honest HTTP 404, stateless)
+Frontend: AWS Amplify ($0 Basic Plan, amplify.yml -> appRoot: frontend, SPA rewrite /<*> -> /index.html)
+    │
+    ├── Direct HTTPS PUT/GET via short-lived presigned URLs
+    │     └── Amazon S3 (private, BlockPublicAccess ALL, SSE-S3, 1-day lifecycle auto-delete on uploads/, outputs/, jobs/)
+    │
+    └── HTTP API Gateway (Always Free: 1M calls/mo, 10 MB payload, 30 s timeout)
+          └── Core Lambda (Python 3.11 ARM64 ZIP — zero ECR storage cost!)
+                ├── GET  /health, /tools
+                ├── POST /upload-url         (presigned S3 PUT)
+                ├── GET  /jobs/{job_id}      (async AI status from S3)
+                ├── POST /image-resizer      (Pillow)
+                ├── POST /pdf-to-img         (PyMuPDF)
+                ├── POST /img-to-pdf         (Pillow)
+                ├── POST /ppt-resizer        (python-pptx + zipfile CRC check)
+                ├── POST /remove-background  (async trigger -> AI Lambda)
+                └── POST /photo-enhancer     (async trigger -> AI Lambda)
+                      │
+                      └── [Optional, EnableAiContainer=true] AI Lambda Container (ONNX Runtime CPU, 3008 MB, 512 MB free /tmp, ECR lifecycle=1 image)
 ```
 
-- **No R2 bucket** is configured or enabled (enabling R2 requires billing setup in Cloudflare Dashboard).
-- **No Cloudflare Containers** are configured (Containers require the paid Workers plan).
-- **No Workers AI model calls** are made (verified via live catalog inspection: 0 background-removal or super-resolution models exist in the free `@cf/*` catalog).
-- The original Python FastAPI source code under `backend/` is preserved in Git as reference; legacy hosting configs were removed.
+### Key Cost & Eligibility Notes (2026)
+
+- **No Bedrock image editing used:** `amazon.nova-canvas-v1:0` reached EOL on September 30, 2026. Stability AI Remove Background / Upscale are not natively hosted in `ap-south-1` and cost \$0.03–\$0.60/image.
+- **Private ECR trap mitigated:** Private ECR Free Tier is 500 MB/mo (12 months), then \$0.10/GB-mo. Core tools use a ZIP Lambda (\$0 ECR cost). The optional AI container downloads `.onnx` weights from S3 `models/` into the free 512 MB `/tmp` and uses an ECR lifecycle policy keeping only the latest 1 image.
+- **CloudWatch Logs:** 7-day retention configured on every log group to stay within Always Free 5 GB/mo.
+- **Frontend switching:** `VITE_API_URL` unset → uses Cloudflare same-origin `/api`. Set `VITE_API_URL=https://<api-id>.execute-api.ap-south-1.amazonaws.com` and `VITE_BACKEND_MODE=aws` in Amplify Console.
 
 ---
 
-## Project Structure
+## Deploying to AWS (Free Account Plan)
 
-```text
-maygamstools/
-├── wrangler.jsonc              # Cloudflare Worker + Static Assets config
-├── package.json                # Root Wrangler/TypeScript scripts & fflate
-├── tsconfig.json               # TypeScript config for Worker
-├── worker/
-│   ├── index.ts                # Same-origin /api/* Worker router & validation
-│   ├── jpegToPdf.ts            # Minimal-CPU raw JPEG → PDF 1.4 builder
-│   └── pptxResize.ts           # Surgical ZIP ppt/presentation.xml EMU patcher
-├── frontend/
-│   ├── index.html              # SEO metadata (Cloudflare URL)
-│   ├── vite.config.js          # Vite + /api dev proxy to Wrangler (8787)
-│   ├── package.json            # React, Vite, pdfjs-dist, pdf-lib, jszip
-│   └── src/
-│       ├── config.js           # API_URL = "/api"
-│       ├── App.jsx             # Router + react-hot-toast <Toaster />
-│       ├── utils/
-│       │   ├── apiClient.js    # Shared /api/* fetch wrapper
-│       │   └── fileProcessors.js
-│       └── pages/              # All 6 tools + Home
-└── backend/                    # Legacy Python FastAPI source reference
-```
+1. Install **AWS CLI v2**, **AWS SAM CLI**, and (for local container builds) **Docker Desktop**.
+2. Authenticate locally (never commit keys): `aws configure` (region `ap-south-1`) or `aws sso login`.
+3. Deploy Core backend (zero ECR cost):
+   ```bash
+   cd aws-backend
+   sam build --use-container
+   sam deploy --guided
+   ```
+4. Connect GitHub `main` to **AWS Amplify ($0 Basic plan)** in `ap-south-1`:
+   - Monorepo root: `amplify.yml` automatically uses `appRoot: frontend`.
+   - Set environment variables: `VITE_API_URL` (from SAM `ApiUrl` output) and `VITE_BACKEND_MODE=aws`.
+   - Configure SPA rewrite rule: `/<*>` → `/index.html` (`200 (Rewrite)`).
+5. Re-deploy SAM with `AllowedOrigin=https://<your-app>.amplifyapp.com` to lock down CORS.
+6. *(Optional — AI Container)* Build & push `aws-backend/ai/Dockerfile` to ECR, upload verified `.onnx` weights with `aws-backend/scripts/fetch_models.py`, and re-deploy SAM with `EnableAiContainer=true AiImageUri=<uri>`.
 
 ---
 
-## Local Development
+## Local Checks
 
 ```bash
-# Install root and frontend dependencies
-npm install
-npm --prefix frontend install
+# Frontend lint & production build
+npm --prefix frontend run lint
+npm --prefix frontend run build
 
-# Generate Cloudflare Worker types & type-check
-npm run types
+# Existing Cloudflare Worker checks
 npm run typecheck
+npx wrangler deploy --dry-run
 
-# Build frontend
-npm run build
-
-# Run full Worker + Static Assets locally on http://127.0.0.1:8787
-npm run dev
+# AWS backend unit tests (requires Python 3.11 + Pillow + PyMuPDF + python-pptx)
+python -m pytest aws-backend/tests/test_core.py
 ```
-
-For Vite HMR alongside the local Worker API, run `npm run dev` in one terminal and `npm run dev:frontend` in another (Vite proxies `/api` to `http://127.0.0.1:8787`).
-
-## Deployment (Cloudflare Free Plan)
-
-```bash
-npx wrangler login
-npm run deploy
-```
-
-> **Note:** Free Workers allow 100,000 requests/day, 10 ms CPU time per invocation, 128 MB RAM, and 100 MB max HTTP request body. Static asset requests are free and unlimited.
-
-## Limitations & Why Some Features Require Paid Infrastructure
-
-- **Real-ESRGAN / GFPGAN:** Require PyTorch, BasicSR, FaceXLib, OpenCV, and ideally GPU compute. Cannot execute inside Workers Free (10 ms CPU / 128 MB RAM / no GPU).
-- **rembg / ONNX Runtime:** Requires Python native runtime plus a ~176 MB `u2net.onnx` model, exceeding Workers Free CPU, RAM, and bundle limits.
-- **Poppler (`pdftoppm`):** Native Linux binary unavailable in Workers runtime; cleanly solved in the browser via bundled Mozilla PDF.js (`pdfjs-dist`).
-- **Server-side file persistence:** R2 is not enabled to avoid billing setup; tools process and download files statelessly.

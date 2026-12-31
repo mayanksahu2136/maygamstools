@@ -1,4 +1,5 @@
 import ToolCard from "../components/ToolCard";
+import { IS_AWS } from "../config";
 
 export default function Home() {
   return (
@@ -27,6 +28,10 @@ export default function Home() {
         </div>
 
         <div className="relative max-w-5xl mx-auto text-center">
+          <p className="inline-block mb-6 text-xs uppercase tracking-widest px-4 py-1.5 rounded-full bg-purple-500/10 border border-purple-500/30 text-purple-300">
+            {IS_AWS ? "AWS Serverless (ap-south-1)" : "Cloudflare Free Plan"}
+          </p>
+
           <h1 className="text-5xl md:text-7xl font-black leading-tight">
             One Platform
             <span className="block bg-gradient-to-r from-purple-400 to-pink-500 bg-clip-text text-transparent">
@@ -35,9 +40,8 @@ export default function Home() {
           </h1>
 
           <p className="text-gray-400 text-lg mt-8 max-w-2xl mx-auto">
-            Convert PDFs, combine images, resize photos, and resize PowerPoint
-            presentations — hosted on Cloudflare Free Plan with fast, private
-            processing.
+            Convert PDFs, combine images, resize photos with social presets, and
+            resize PowerPoint presentations — fast, private, and free.
           </p>
 
           <div className="flex flex-col sm:flex-row gap-4 justify-center mt-10">
@@ -58,21 +62,21 @@ export default function Home() {
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
           <ToolCard
             title="Image to PDF"
-            description="Convert JPG, PNG and WEBP images into multi-page PDF files."
+            description="Reorder JPG, PNG & WEBP images into multi-page PDFs with A4/Letter sizing and orientation."
             path="/tools/image-to-pdf"
             status="Live"
           />
 
           <ToolCard
             title="PDF to Image"
-            description="Convert single or multi-page PDFs into PNG, JPG or JPEG images."
+            description="Convert single or multi-page PDFs into PNG, JPG or JPEG images with custom DPI."
             path="/tools/pdf-to-image"
             status="Live"
           />
 
           <ToolCard
             title="Image Resizer"
-            description="Resize images by dimensions or target JPEG file size."
+            description="Resize by dimensions, aspect lock, percentage, social media presets, or target size in JPG/PNG/WebP."
             path="/tools/image-resizer"
             status="Live"
           />
@@ -86,16 +90,24 @@ export default function Home() {
 
           <ToolCard
             title="Photo Enhancer"
-            description="Standard 2x/4x upscaling works. Real-ESRGAN & GFPGAN AI require a paid GPU/container host."
+            description={
+              IS_AWS
+                ? "2x/4x upscaling with Real-ESRGAN ONNX, optional GFPGAN face restoration, denoise, and sharpening."
+                : "Standard 2x/4x upscaling works. Real-ESRGAN & GFPGAN require AWS Lambda ONNX container."
+            }
             path="/tools/photo-enhancer"
-            status="Partial"
+            status={IS_AWS ? "AWS AI" : "Partial"}
           />
 
           <ToolCard
             title="Background Remover"
-            description="Requires rembg/ONNX Runtime, which is not supported on Cloudflare Free Plan."
+            description={
+              IS_AWS
+                ? "ONNX segmentation (U2Netp / ISNet) with transparent PNG, white, or custom background colors."
+                : "Requires ONNX Runtime segmentation, unavailable on Cloudflare Free Plan."
+            }
             path="/tools/background-remover"
-            status="Free Plan Limit"
+            status={IS_AWS ? "AWS AI" : "Free Plan Limit"}
           />
         </div>
       </section>
@@ -110,30 +122,30 @@ export default function Home() {
           <div className="bg-white/5 border border-white/10 rounded-3xl p-8">
             <h3 className="text-xl font-bold mb-3">Is maygamstools free?</h3>
             <p className="text-gray-400">
-              Yes. It runs exclusively on Cloudflare Free Plan with zero paid
-              services or external APIs.
+              Yes. It is designed strictly around free-tier serverless limits
+              with zero paid subscriptions or third-party AI APIs.
             </p>
           </div>
 
           <div className="bg-white/5 border border-white/10 rounded-3xl p-8">
             <h3 className="text-xl font-bold mb-3">Are my files secure?</h3>
             <p className="text-gray-400">
-              Files are never permanently stored. Document and image tools run
-              directly in your browser or statelessly through Cloudflare Workers
-              with no database or bucket persistence.
+              {IS_AWS
+                ? "Files upload over HTTPS to a private S3 bucket via short-lived presigned URLs and are automatically deleted after processing and via a 1-day lifecycle rule."
+                : "Files are never permanently stored. Tools run directly in your browser or statelessly through edge workers."}
             </p>
           </div>
 
           <div className="bg-white/5 border border-white/10 rounded-3xl p-8">
             <h3 className="text-xl font-bold mb-3">
-              Which tools work on Cloudflare Free Plan?
+              Which tools are currently active?
             </h3>
             <p className="text-gray-400">
-              PDF to Image, Image to PDF, Image Resizer, and PPT Resizer are
-              fully working. Photo Enhancer offers non-AI 2x/4x standard
-              upscaling (Real-ESRGAN &amp; GFPGAN AI are unavailable on Free
-              Plan). AI Background Removal (rembg/ONNX) is unavailable on
-              Cloudflare Free Plan because of Worker runtime and CPU limits.
+              PDF to Image, Image to PDF, Image Resizer (with social presets,
+              WebP/PNG/JPG, compression, and before/after preview), and PPT
+              Resizer are fully live. AI Background Removal and Real-ESRGAN /
+              GFPGAN Photo Enhancement require the AWS ONNX Lambda container to
+              be deployed and enabled.
             </p>
           </div>
         </div>

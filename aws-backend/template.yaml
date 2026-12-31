@@ -1,0 +1,304 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  MayGamsTools AWS Free-Plan-Safe Serverless Backend (ap-south-1).
+  Includes private S3 temp storage with 1-day lifecycle auto-deletion, HTTP API Gateway,
+  Core Python 3.11 Lambda (ZIP, zero ECR cost), CloudWatch Logs (7-day retention),
+  and optional AI ONNX Runtime CPU Lambda Container (gated by EnableAiContainer).
+  Zero EC2, NAT Gateway, ALB, RDS, or paid WAF resources.
+
+Parameters:
+  AllowedOrigin:
+    Type: String
+    Default: http://localhost:5173
+    Description: Exact allowed CORS origin (update to your Amplify https://...amplifyapp.com URL after Phase 4).
+  EnableAiContainer:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+    Description: Set to 'true' only after building and pushing the ONNX Runtime CPU container image to ECR (note private ECR free tier is 500 MB/mo).
+  AiImageUri:
+    Type: String
+    Default: ''
+    Description: ECR image URI with digest/tag when EnableAiContainer is true.
+  LogRetentionDays:
+    Type: Number
+    Default: 7
+    AllowedValues: [1, 3, 5, 7, 14]
+
+Conditions:
+  UseAiContainer: !Equals [!Ref EnableAiContainer, 'true']
+
+Globals:
+  Function:
+    Runtime: python3.11
+    Architectures:
+      - arm64
+    Tracing: PassThrough
+    Environment:
+      Variables:
+        TEMP_BUCKET: !Ref TempFilesBucket
+        ALLOWED_ORIGIN: !Ref AllowedOrigin
+        AWS_REGION_NAME: !Ref AWS::Region
+        MAX_UPLOAD_MB: '95'
+        PRESIGNED_EXPIRY_SECONDS: '900'
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # Private S3 Bucket (Temporary Uploads, Outputs, Jobs & Optional ONNX Models)
+  # ---------------------------------------------------------------------------
+  TempFilesBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins:
+              - !Ref AllowedOrigin
+              - http://localhost:5173
+            AllowedMethods: [GET, PUT, HEAD]
+            AllowedHeaders: [Content-Type, Content-Length, x-amz-content-sha256]
+            ExposedHeaders: [ETag, Content-Length]
+            MaxAge: 3600
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireTempUploads
+            Status: Enabled
+            Prefix: uploads/
+            ExpirationInDays: 1
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+          - Id: ExpireTempOutputs
+            Status: Enabled
+            Prefix: outputs/
+            ExpirationInDays: 1
+          - Id: ExpireTempJobs
+            Status: Enabled
+            Prefix: jobs/
+            ExpirationInDays: 1
+
+  # Enforce HTTPS-only access to the S3 bucket
+  TempFilesBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref TempFilesBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt TempFilesBucket.Arn
+              - !Sub '${TempFilesBucket.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+
+  # ---------------------------------------------------------------------------
+  # HTTP API Gateway (Always Free: 1M calls/mo, 10 MB payload, 30 s timeout)
+  # ---------------------------------------------------------------------------
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref AllowedOrigin
+          - http://localhost:5173
+        AllowMethods: [GET, POST, OPTIONS]
+        AllowHeaders: [Content-Type, Accept]
+        ExposeHeaders: [Content-Disposition]
+        MaxAge: 3600
+
+  # ---------------------------------------------------------------------------
+  # Core Tools Lambda (ZIP — zero ECR storage cost!)
+  # Handles: health, upload-url, job-status, image-resizer, pdf-to-img,
+  #          img-to-pdf, ppt-resizer, and async dispatch to AI Lambda.
+  # ---------------------------------------------------------------------------
+  CoreProcessorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-core'
+      RetentionInDays: !Ref LogRetentionDays
+
+  CoreProcessorFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: CoreProcessorLogGroup
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-core'
+      CodeUri: core/
+      Handler: app.lambda_handler
+      MemorySize: 1024
+      Timeout: 29
+      Environment:
+        Variables:
+          AI_FUNCTION_NAME: !If [UseAiContainer, !Ref AiProcessorFunction, '']
+          AI_ENABLED: !Ref EnableAiContainer
+      Policies:
+        - Statement:
+            - Sid: TempBucketRW
+              Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+                - s3:DeleteObject
+              Resource: !Sub '${TempFilesBucket.Arn}/*'
+            - !If
+              - UseAiContainer
+              - Sid: InvokeAiWorkerAsync
+                Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt AiProcessorFunction.Arn
+              - !Ref AWS::NoValue
+      Events:
+        Health:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /health
+            Method: GET
+        Tools:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /tools
+            Method: GET
+        UploadUrl:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /upload-url
+            Method: POST
+        JobStatus:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /jobs/{job_id}
+            Method: GET
+        ImageResizer:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /image-resizer
+            Method: POST
+        PdfToImg:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /pdf-to-img
+            Method: POST
+        ImgToPdf:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /img-to-pdf
+            Method: POST
+        PptResizer:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /ppt-resizer
+            Method: POST
+        BgRemover:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /remove-background
+            Method: POST
+        PhotoEnhancer:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /photo-enhancer
+            Method: POST
+
+  # ---------------------------------------------------------------------------
+  # Optional AI ONNX Runtime CPU Lambda Container (ISNet/U2Netp + Real-ESRGAN/GFPGAN)
+  # Only provisioned when EnableAiContainer=true.
+  # Uses 512 MB free /tmp storage & caches ONNX models downloaded from S3 models/.
+  # ---------------------------------------------------------------------------
+  AiRepository:
+    Type: AWS::ECR::Repository
+    Condition: UseAiContainer
+    Properties:
+      RepositoryName: !Sub '${AWS::StackName}-ai'
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 1,
+                "description": "Keep only the latest 1 image to stay within ECR free tier",
+                "selection": {
+                  "tagStatus": "any",
+                  "countType": "imageCountMoreThan",
+                  "countNumber": 1
+                },
+                "action": { "type": "expire" }
+              }
+            ]
+          }
+
+  AiProcessorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: UseAiContainer
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-ai'
+      RetentionInDays: !Ref LogRetentionDays
+
+  AiProcessorFunction:
+    Type: AWS::Serverless::Function
+    Condition: UseAiContainer
+    DependsOn: AiProcessorLogGroup
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-ai'
+      PackageType: Image
+      ImageUri: !Ref AiImageUri
+      MemorySize: 3008
+      Timeout: 300
+      EphemeralStorage:
+        Size: 512
+      Environment:
+        Variables:
+          MODEL_PREFIX: models/
+          BG_MODEL_DEFAULT: u2netp
+          ORT_INTRA_THREADS: '2'
+      Policies:
+        - Statement:
+            - Sid: AiTempAndModelsAccess
+              Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+                - s3:DeleteObject
+              Resource: !Sub '${TempFilesBucket.Arn}/*'
+
+Outputs:
+  ApiUrl:
+    Description: API Gateway HTTP API endpoint URL (set as VITE_API_URL in AWS Amplify).
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com'
+  TempBucketName:
+    Description: Private S3 bucket for temporary uploads, outputs, jobs, and ONNX models.
+    Value: !Ref TempFilesBucket
+  CoreFunctionArn:
+    Description: Core Python Lambda ARN.
+    Value: !GetAtt CoreProcessorFunction.Arn
+  AiRepositoryUri:
+    Condition: UseAiContainer
+    Description: Private ECR repository URI for optional AI ONNX container image.
+    Value: !GetAtt AiRepository.RepositoryUri
