@@ -1,0 +1,175 @@
+name: AWS Core ARM64 Build & Verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SAM_CLI_TELEMETRY: "0"
+
+jobs:
+  security-and-safety:
+    name: Security Scan & Free-Plan Safety Guards
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify EnableAiContainer stays false and no paid infra exists
+        run: |
+          set -euo pipefail
+          grep -q "Default: 'false'" aws-backend/template.yaml
+          grep -q "EnableAiContainer=false" aws-backend/samconfig.toml
+          ! grep -qE "AWS::EC2::Instance|AWS::EC2::NatGateway|AWS::ElasticLoadBalancing|AWS::RDS::|AWS::WAF|AWS::DynamoDB::" aws-backend/template.yaml
+          ! grep -qE "uses:[[:space:]]*aws-actions/configure-aws-credentials" .github/workflows/aws-core-arm64-ci.yml
+          ! grep -qE "^[[:space:]]*sam[[:space:]]+deploy" .github/workflows/aws-core-arm64-ci.yml
+          echo "PASS: Free-Plan safety checks and zero-deploy guard verified."
+
+      - name: Scan repository for hardcoded secrets or credentials
+        run: |
+          set -euo pipefail
+          if git grep -nE "AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|aws_secret_access_key\s*=\s*['\"][^'\"]+['\"]|hf_[A-Za-z0-9]{15,}|ghp_[A-Za-z0-9]{20,}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY"; then
+            echo "FAIL: Potential hardcoded secret detected!"
+            exit 1
+          fi
+          echo "PASS: 0 hardcoded secrets found."
+
+  frontend-and-cloudflare-check:
+    name: Frontend Lint/Build & Cloudflare Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install, lint, and build frontend
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run lint
+          npm --prefix frontend run build
+
+      - name: Verify existing Cloudflare Worker still typechecks
+        run: |
+          npm ci
+          npm run typecheck
+
+  aws-core-arm64-build:
+    name: SAM Validate, Pytest & Linux ARM64 Container Build
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Confirm native ARM64 runner architecture
+        run: |
+          ARCH=$(uname -m)
+          echo "Runner architecture: $ARCH"
+          test "$ARCH" = "aarch64"
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run backend pytest suite (no AWS credentials required)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r aws-backend/core/requirements.txt boto3 pytest
+          python -m pytest -v aws-backend/tests/test_core.py
+
+      - name: Set up AWS SAM CLI (native aarch64 installer)
+        uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+
+      - name: Validate and lint SAM template
+        run: |
+          sam --version
+          sam validate --template-file aws-backend/template.yaml --region ap-south-1 --lint
+
+      - name: Build Core Lambda inside Python 3.11 ARM64 Docker container
+        working-directory: aws-backend
+        run: |
+          sam build --use-container --parameter-overrides "EnableAiContainer=false"
+
+      - name: Verify ARM64 ELF binaries and Lambda size limits
+        run: |
+          set -euo pipefail
+          BUILD_DIR="aws-backend/.aws-sam/build/CoreProcessorFunction"
+          test -d "$BUILD_DIR"
+
+          # Fail if any Windows binaries snuck in
+          BAD_WIN=$(find "$BUILD_DIR" -type f \( -name "*.pyd" -o -name "*.dll" -o -name "*.exe" \) || true)
+          if [ -n "$BAD_WIN" ]; then
+            echo "FAIL: Found Windows binaries in Lambda artifact:"
+            echo "$BAD_WIN"
+            exit 1
+          fi
+
+          # Inspect every .so binary architecture
+          SO_COUNT=0
+          BAD_SO=0
+          while IFS= read -r -d '' so; do
+            SO_COUNT=$((SO_COUNT + 1))
+            INFO=$(file "$so")
+            if ! echo "$INFO" | grep -q "ARM aarch64"; then
+              echo "FAIL non-ARM64 .so: $INFO"
+              BAD_SO=$((BAD_SO + 1))
+            fi
+          done < <(find "$BUILD_DIR" -type f -name "*.so*" -print0)
+
+          echo "Checked $SO_COUNT shared libraries (.so*)"
+          test "$SO_COUNT" -gt 0
+          test "$BAD_SO" -eq 0
+
+          # Check unzipped size against AWS Lambda 250 MB (262,144,000 bytes) hard limit
+          UNZIPPED_BYTES=$(du -sb "$BUILD_DIR" | awk '{print $1}')
+          UNZIPPED_MB=$(awk "BEGIN {printf \"%.2f\", $UNZIPPED_BYTES / (1024*1024)}")
+          echo "Unzipped CoreProcessorFunction size: ${UNZIPPED_MB} MB (${UNZIPPED_BYTES} bytes)"
+          test "$UNZIPPED_BYTES" -lt 262144000
+
+          # Record zipped estimate as well
+          (cd "$BUILD_DIR" && zip -qr "$GITHUB_WORKSPACE/core-lambda-arm64.zip" .)
+          ZIPPED_BYTES=$(stat -c%s "$GITHUB_WORKSPACE/core-lambda-arm64.zip")
+          ZIPPED_MB=$(awk "BEGIN {printf \"%.2f\", $ZIPPED_BYTES / (1024*1024)}")
+          echo "Zipped artifact size: ${ZIPPED_MB} MB (${ZIPPED_BYTES} bytes)"
+
+          cat > aws-backend/.aws-sam/build/artifact-report.txt <<EOF
+          Architecture check: PASS (all $SO_COUNT .so* files are ELF ARM aarch64; 0 Windows binaries)
+          Unzipped size: ${UNZIPPED_MB} MB (${UNZIPPED_BYTES} bytes) / 250 MB limit
+          Zipped size: ${ZIPPED_MB} MB (${ZIPPED_BYTES} bytes)
+          EnableAiContainer: false (verified)
+          EOF
+          cat aws-backend/.aws-sam/build/artifact-report.txt
+
+      - name: Smoke-test imports inside official AWS Lambda Python 3.11 ARM64 image
+        run: |
+          set -euo pipefail
+          BUILD_DIR="$PWD/aws-backend/.aws-sam/build/CoreProcessorFunction"
+          docker run --rm --platform linux/arm64 \
+            -v "$BUILD_DIR:/var/task:ro" \
+            -e TEMP_BUCKET=test-placeholder \
+            -e ALLOWED_ORIGIN=http://localhost:5173 \
+            -e AI_ENABLED=false \
+            --entrypoint python3 \
+            public.ecr.aws/lambda/python:3.11 \
+            -c "import sys; sys.path.insert(0, '/var/task'); import app, PIL._imaging, fitz, pptx, lxml.etree; r=app.lambda_handler({'requestContext':{'http':{'method':'GET','path':'/health'}}}, None); assert r['statusCode']==200; print('PASS: Lambda ARM64 runtime import + /health OK:', r['body'])"
+
+      - name: Upload SAM build artifact for inspection (NOT deployed)
+        uses: actions/upload-artifact@v4
+        with:
+          name: aws-core-lambda-arm64
+          path: |
+            aws-backend/.aws-sam/build/
+          include-hidden-files: true
+          retention-days: 7
