@@ -38,9 +38,13 @@ export async function apiJson(path, body, method = "POST") {
   return data;
 }
 
+export async function getBackendHealth() {
+  return apiJson("/health", undefined, "GET");
+}
+
 /**
- * Requests a short-lived S3 presigned PUT URL from API Gateway/Lambda,
- * then uploads the raw file directly to private S3 (bypassing API Gateway 10 MB limit).
+ * Requests a short-lived S3 presigned POST policy from API Gateway/Lambda,
+ * enforcing Content-Type and strict [1, max_bytes] size limits at S3 edge.
  */
 export async function uploadFileToS3(file, category) {
   const meta = await apiJson("/upload-url", {
@@ -50,16 +54,31 @@ export async function uploadFileToS3(file, category) {
     file_size: file.size,
   });
 
+  if (meta.method === "POST" && meta.fields) {
+    const formData = new FormData();
+    Object.entries(meta.fields).forEach(([k, v]) => {
+      formData.append(k, v);
+    });
+    formData.append("file", file);
+
+    const postResp = await fetch(meta.upload_url, {
+      method: "POST",
+      body: formData,
+    });
+    if (!postResp.ok) {
+      throw new Error(`Upload to storage failed (HTTP ${postResp.status})`);
+    }
+    return meta.key;
+  }
+
   const putResp = await fetch(meta.upload_url, {
     method: "PUT",
     headers: { "Content-Type": meta.content_type },
     body: file,
   });
-
   if (!putResp.ok) {
     throw new Error(`Upload to storage failed (HTTP ${putResp.status})`);
   }
-
   return meta.key;
 }
 

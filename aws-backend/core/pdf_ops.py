@@ -30,6 +30,8 @@ def pdf_to_images(
             raise ValueError("PDF contains no pages")
         if total_pages > MAX_PDF_PAGES:
             raise ValueError(f"PDF exceeds {MAX_PDF_PAGES} pages limit")
+        if dpi >= 300 and total_pages > 30:
+            raise ValueError("300 DPI rendering is limited to 30 pages to prevent Lambda timeout; select 150 DPI for larger PDFs")
 
         zoom = dpi / 72.0
         matrix = fitz.Matrix(zoom, zoom)
@@ -55,6 +57,7 @@ def pdf_to_images(
                     "height": pix.height,
                 }
             )
+            del pix
 
         return {
             "total_pages": total_pages,

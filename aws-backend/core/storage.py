@@ -98,28 +98,34 @@ def create_presigned_upload(
         raise ValueError(f"Unsupported file extension '{ext}'. Allowed: {allowed}")
 
     max_bytes = MAX_FILE_BYTES[category]
-    if file_size is not None:
-        if not isinstance(file_size, (int, float)) or file_size <= 0:
-            raise ValueError("File size must be a positive number")
-        if file_size > max_bytes:
-            raise ValueError(f"File exceeds {max_bytes // (1024 * 1024)} MB limit")
+    if file_size is None:
+        raise ValueError("file_size is required to enforce upload size limits")
+    if not isinstance(file_size, (int, float)) or file_size <= 0:
+        raise ValueError("File size must be a positive number")
+    if file_size > max_bytes:
+        raise ValueError(f"File exceeds {max_bytes // (1024 * 1024)} MB limit")
 
     resolved_type = CONTENT_TYPE_MAP.get(ext, content_type or "application/octet-stream")
     key = make_upload_key(safe_name)
     s3 = get_s3_client()
     expiry = get_expiry()
-    upload_url = s3.generate_presigned_url(
-        "put_object",
-        Params={
-            "Bucket": get_bucket(),
-            "Key": key,
-            "ContentType": resolved_type,
-        },
+
+    # Presigned POST enforces both exact Content-Type and strict [1, max_bytes] size limit at S3 edge
+    post_data = s3.generate_presigned_post(
+        Bucket=get_bucket(),
+        Key=key,
+        Fields={"Content-Type": resolved_type},
+        Conditions=[
+            {"Content-Type": resolved_type},
+            ["content-length-range", 1, max_bytes],
+        ],
         ExpiresIn=expiry,
     )
     return {
         "key": key,
-        "upload_url": upload_url,
+        "method": "POST",
+        "upload_url": post_data["url"],
+        "fields": post_data["fields"],
         "content_type": resolved_type,
         "expires_in": expiry,
         "max_bytes": max_bytes,

@@ -2,21 +2,24 @@ AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
   MayGamsTools AWS Free-Plan-Safe Serverless Backend (ap-south-1).
-  Includes private S3 temp storage with 1-day lifecycle auto-deletion, HTTP API Gateway,
-  Core Python 3.11 Lambda (ZIP, zero ECR cost), CloudWatch Logs (7-day retention),
-  and optional AI ONNX Runtime CPU Lambda Container (gated by EnableAiContainer).
-  Zero EC2, NAT Gateway, ALB, RDS, or paid WAF resources.
+  Private S3 temp storage (1-day auto-expiry), HTTP API Gateway, Core Python 3.11
+  ZIP Lambda (zero ECR cost), CloudWatch Logs (7-day retention), and optional AI
+  ONNX Runtime CPU container Lambda (disabled by default via EnableAiContainer=false).
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
 
 Parameters:
   AllowedOrigin:
     Type: String
     Default: http://localhost:5173
-    Description: Exact allowed CORS origin (update to your Amplify https://...amplifyapp.com URL after Phase 4).
+    Description: Exact allowed CORS origin (update to your Amplify https://...amplifyapp.com URL after Amplify deployment).
   EnableAiContainer:
     Type: String
     AllowedValues: ['true', 'false']
     Default: 'false'
-    Description: Set to 'true' only after building and pushing the ONNX Runtime CPU container image to ECR (note private ECR free tier is 500 MB/mo).
+    Description: Keep false to avoid ECR storage charges. Set true only after explicit approval and ECR image push.
   AiImageUri:
     Type: String
     Default: ''
@@ -31,7 +34,6 @@ Conditions:
 
 Globals:
   Function:
-    Runtime: python3.11
     Architectures:
       - arm64
     Tracing: PassThrough
@@ -49,6 +51,12 @@ Resources:
   # ---------------------------------------------------------------------------
   TempFilesBucket:
     Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Stores short-lived presigned uploads, processed outputs, and async job status JSON (no permanent user data; versioning intentionally off to avoid retaining expired temp files).
+        must: Keep all PublicAccessBlock flags true, SSE-S3 encryption enabled, HTTPS-only bucket policy, and 1-day lifecycle auto-expiration.
     Properties:
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
@@ -67,7 +75,7 @@ Resources:
           - AllowedOrigins:
               - !Ref AllowedOrigin
               - http://localhost:5173
-            AllowedMethods: [GET, PUT, HEAD]
+            AllowedMethods: [GET, PUT, POST, HEAD]
             AllowedHeaders: [Content-Type, Content-Length, x-amz-content-sha256]
             ExposedHeaders: [ETag, Content-Length]
             MaxAge: 3600
@@ -91,6 +99,10 @@ Resources:
   # Enforce HTTPS-only access to the S3 bucket
   TempFilesBucketPolicy:
     Type: AWS::S3::BucketPolicy
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Enforces TLS/HTTPS on all S3 requests including presigned uploads and downloads.
+        must: Never remove the DenyInsecureTransport statement.
     Properties:
       Bucket: !Ref TempFilesBucket
       PolicyDocument:
@@ -112,8 +124,15 @@ Resources:
   # ---------------------------------------------------------------------------
   HttpApi:
     Type: AWS::Serverless::HttpApi
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Serverless HTTP API front door with throttling guardrails to protect Free Plan quotas.
+        must: Keep CORS locked to AllowedOrigin plus localhost dev origin.
     Properties:
       StageName: $default
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
       CorsConfiguration:
         AllowOrigins:
           - !Ref AllowedOrigin
@@ -125,8 +144,6 @@ Resources:
 
   # ---------------------------------------------------------------------------
   # Core Tools Lambda (ZIP — zero ECR storage cost!)
-  # Handles: health, upload-url, job-status, image-resizer, pdf-to-img,
-  #          img-to-pdf, ppt-resizer, and async dispatch to AI Lambda.
   # ---------------------------------------------------------------------------
   CoreProcessorLogGroup:
     Type: AWS::Logs::LogGroup
@@ -137,8 +154,13 @@ Resources:
   CoreProcessorFunction:
     Type: AWS::Serverless::Function
     DependsOn: CoreProcessorLogGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Handles image resizing (Pillow), PDF-to-image (PyMuPDF), image-to-PDF (Pillow), PPTX resizing (python-pptx), presigned S3 URLs, and honest AI-disabled status without ECR charges.
+        must: Specify Runtime explicitly here (not in Globals) so optional Image-packaged AiProcessorFunction remains valid.
     Properties:
       FunctionName: !Sub '${AWS::StackName}-core'
+      Runtime: python3.11
       CodeUri: core/
       Handler: app.lambda_handler
       MemorySize: 1024
@@ -149,13 +171,26 @@ Resources:
           AI_ENABLED: !Ref EnableAiContainer
       Policies:
         - Statement:
-            - Sid: TempBucketRW
+            - Sid: TempBucketObjectsRW
               Effect: Allow
               Action:
                 - s3:GetObject
                 - s3:PutObject
                 - s3:DeleteObject
-              Resource: !Sub '${TempFilesBucket.Arn}/*'
+              Resource:
+                - !Sub '${TempFilesBucket.Arn}/uploads/*'
+                - !Sub '${TempFilesBucket.Arn}/outputs/*'
+                - !Sub '${TempFilesBucket.Arn}/jobs/*'
+            - Sid: TempBucketScopedList
+              Effect: Allow
+              Action:
+                - s3:ListBucket
+              Resource: !GetAtt TempFilesBucket.Arn
+              Condition:
+                StringLike:
+                  s3:prefix:
+                    - 'jobs/*'
+                    - 'uploads/*'
             - !If
               - UseAiContainer
               - Sid: InvokeAiWorkerAsync
@@ -226,9 +261,8 @@ Resources:
             Method: POST
 
   # ---------------------------------------------------------------------------
-  # Optional AI ONNX Runtime CPU Lambda Container (ISNet/U2Netp + Real-ESRGAN/GFPGAN)
-  # Only provisioned when EnableAiContainer=true.
-  # Uses 512 MB free /tmp storage & caches ONNX models downloaded from S3 models/.
+  # Optional AI ONNX Runtime CPU Lambda Container (DISABLED by default)
+  # Only provisioned when EnableAiContainer=true with explicit approval.
   # ---------------------------------------------------------------------------
   AiRepository:
     Type: AWS::ECR::Repository
@@ -265,6 +299,10 @@ Resources:
     Type: AWS::Serverless::Function
     Condition: UseAiContainer
     DependsOn: AiProcessorLogGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Optional async CPU ONNX Runtime container for rembg/U2Netp/ISNet and Real-ESRGAN/GFPGAN.
+        must: Keep PackageType Image without Runtime/Handler/Layers. Disabled while EnableAiContainer=false.
     Properties:
       FunctionName: !Sub '${AWS::StackName}-ai'
       PackageType: Image
@@ -284,16 +322,24 @@ Resources:
               Effect: Allow
               Action:
                 - s3:GetObject
+              Resource: !Sub '${TempFilesBucket.Arn}/models/*'
+            - Sid: AiJobsAndFilesRW
+              Effect: Allow
+              Action:
+                - s3:GetObject
                 - s3:PutObject
                 - s3:DeleteObject
-              Resource: !Sub '${TempFilesBucket.Arn}/*'
+              Resource:
+                - !Sub '${TempFilesBucket.Arn}/uploads/*'
+                - !Sub '${TempFilesBucket.Arn}/outputs/*'
+                - !Sub '${TempFilesBucket.Arn}/jobs/*'
 
 Outputs:
   ApiUrl:
     Description: API Gateway HTTP API endpoint URL (set as VITE_API_URL in AWS Amplify).
     Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com'
   TempBucketName:
-    Description: Private S3 bucket for temporary uploads, outputs, jobs, and ONNX models.
+    Description: Private S3 bucket for temporary uploads, outputs, jobs, and optional ONNX models.
     Value: !Ref TempFilesBucket
   CoreFunctionArn:
     Description: Core Python Lambda ARN.

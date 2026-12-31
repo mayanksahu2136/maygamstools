@@ -6,7 +6,12 @@ import { ClipLoader } from "react-spinners";
 import toast from "react-hot-toast";
 import StatusSteps from "../components/StatusSteps";
 import { IS_AWS } from "../config";
-import { apiJson, pollJobStatus, uploadFileToS3 } from "../utils/apiClient";
+import {
+  apiJson,
+  getBackendHealth,
+  pollJobStatus,
+  uploadFileToS3,
+} from "../utils/apiClient";
 import {
   MAX_IMAGE_SIZE,
   formatBytes,
@@ -27,6 +32,22 @@ export default function PhotoEnhancer() {
   const [status, setStatus] = useState("idle");
   const [statusMsg, setStatusMsg] = useState("");
   const [result, setResult] = useState(null);
+  const [aiAvailable, setAiAvailable] = useState(!IS_AWS ? false : null);
+
+  useEffect(() => {
+    if (!IS_AWS) return undefined;
+    let active = true;
+    getBackendHealth()
+      .then((health) => {
+        if (active) setAiAvailable(Boolean(health?.ai_container_enabled));
+      })
+      .catch(() => {
+        if (active) setAiAvailable(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -75,6 +96,11 @@ export default function PhotoEnhancer() {
       setResult(null);
 
       if (IS_AWS) {
+        if (aiAvailable === false) {
+          throw new Error(
+            "Real-ESRGAN & GFPGAN AI container is currently disabled (EnableAiContainer=false) to protect AWS Free Plan limits. No image was uploaded or faked."
+          );
+        }
         setStatus("uploading");
         setStatusMsg("Uploading photo to private S3 storage...");
         const key = await uploadFileToS3(selectedFile, "image");
@@ -165,18 +191,32 @@ export default function PhotoEnhancer() {
             : "Status: Partially Working on Cloudflare Free Plan (Standard Non-AI Upscale Only)"}
         </p>
 
-        {!IS_AWS && (
+        {(!IS_AWS || aiAvailable === false) && (
           <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-2xl p-5 mb-8 flex items-start gap-4">
             <FaExclamationTriangle className="text-yellow-400 text-2xl shrink-0 mt-1" />
             <div className="text-sm text-yellow-100 space-y-1">
               <p className="font-bold text-base text-yellow-300">
-                Real-ESRGAN &amp; GFPGAN Are Not Supported on Cloudflare Free Plan
+                {IS_AWS
+                  ? "Real-ESRGAN & GFPGAN AI Container Is Disabled (Free Plan Safety)"
+                  : "Real-ESRGAN & GFPGAN Are Not Supported on Cloudflare Free Plan"}
               </p>
               <p>
-                Neural super-resolution and face restoration require the AWS
-                Lambda ONNX container backend (ready under{" "}
-                <code>aws-backend/ai/</code>). On Cloudflare Free, only{" "}
-                <strong>standard non-AI 2x/4x upscaling</strong> is available.
+                {IS_AWS ? (
+                  <>
+                    The optional ONNX Runtime CPU Lambda container (
+                    <code>EnableAiContainer=false</code>) is not enabled in this
+                    deployment to avoid private ECR storage charges. No fake AI
+                    enhancement is returned.
+                  </>
+                ) : (
+                  <>
+                    Neural super-resolution and face restoration require the AWS
+                    Lambda ONNX container backend (ready under{" "}
+                    <code>aws-backend/ai/</code>). On Cloudflare Free, only{" "}
+                    <strong>standard non-AI 2x/4x upscaling</strong> is
+                    available.
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -216,16 +256,17 @@ export default function PhotoEnhancer() {
 
               <label
                 className={`flex items-center justify-between ${
-                  IS_AWS ? "cursor-pointer" : "opacity-60 cursor-not-allowed"
+                  IS_AWS && aiAvailable ? "cursor-pointer" : "opacity-60 cursor-not-allowed"
                 }`}
               >
                 <span>
-                  Face Restoration (GFPGAN v1.4{IS_AWS ? "" : " — Unavailable on Free Plan"})
+                  Face Restoration (GFPGAN v1.4
+                  {IS_AWS && aiAvailable ? "" : " — Unavailable"})
                 </span>
                 <input
                   type="checkbox"
-                  checked={IS_AWS ? faceRestore : false}
-                  disabled={!IS_AWS}
+                  checked={IS_AWS && aiAvailable ? faceRestore : false}
+                  disabled={!IS_AWS || !aiAvailable}
                   onChange={(e) => setFaceRestore(e.target.checked)}
                   className="w-5 h-5 accent-purple-500"
                 />

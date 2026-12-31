@@ -8,6 +8,7 @@ import { IS_AWS } from "../config";
 import {
   apiFetch,
   apiJson,
+  getBackendHealth,
   parseApiError,
   pollJobStatus,
   uploadFileToS3,
@@ -25,6 +26,22 @@ export default function BackgroundRemover() {
   const [status, setStatus] = useState("idle");
   const [statusMsg, setStatusMsg] = useState("");
   const [result, setResult] = useState(null);
+  const [aiAvailable, setAiAvailable] = useState(!IS_AWS ? false : null);
+
+  useEffect(() => {
+    if (!IS_AWS) return undefined;
+    let active = true;
+    getBackendHealth()
+      .then((health) => {
+        if (active) setAiAvailable(Boolean(health?.ai_container_enabled));
+      })
+      .catch(() => {
+        if (active) setAiAvailable(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -65,6 +82,11 @@ export default function BackgroundRemover() {
       setResult(null);
 
       if (IS_AWS) {
+        if (aiAvailable === false) {
+          throw new Error(
+            "AI Background Removal is currently disabled on this AWS deployment (EnableAiContainer=false) to protect Free Plan limits. No image was uploaded or modified."
+          );
+        }
         setStatus("uploading");
         setStatusMsg("Uploading image to private S3 storage...");
         const key = await uploadFileToS3(selectedFile, "image");
@@ -144,18 +166,32 @@ export default function BackgroundRemover() {
           ONNX Runtime segmentation (U2Netp / ISNet) with transparent PNG, white, or custom background output.
         </p>
 
-        {!IS_AWS && (
+        {(!IS_AWS || aiAvailable === false) && (
           <div className="bg-red-500/10 border border-red-500/30 rounded-2xl p-5 mb-8 flex items-start gap-4">
             <FaExclamationTriangle className="text-red-400 text-2xl shrink-0 mt-1" />
             <div className="text-sm text-red-100 space-y-1">
               <p className="font-bold text-base text-red-300">
-                Not Supported on Cloudflare Free Plan
+                {IS_AWS
+                  ? "AI Background Removal Is Disabled (Free Plan Safety)"
+                  : "Not Supported on Cloudflare Free Plan"}
               </p>
               <p>
-                Running <code>rembg</code> / ONNX Runtime requires more than
-                Cloudflare Workers Free limits (10 ms CPU, 128 MB RAM, 64 MiB
-                bundle). The AWS Lambda ONNX container backend (ready under{" "}
-                <code>aws-backend/ai/</code>) enables this feature once deployed.
+                {IS_AWS ? (
+                  <>
+                    The optional ONNX Runtime Lambda container (<code>u2netp</code> /{" "}
+                    <code>isnet-general-use</code>) is currently disabled (
+                    <code>EnableAiContainer=false</code>) to avoid private ECR
+                    storage charges. No fake result is returned.
+                  </>
+                ) : (
+                  <>
+                    Running <code>rembg</code> / ONNX Runtime requires more than
+                    Cloudflare Workers Free limits (10 ms CPU, 128 MB RAM, 64 MiB
+                    bundle). The AWS Lambda ONNX container backend (ready under{" "}
+                    <code>aws-backend/ai/</code>) enables this feature once
+                    deployed and explicitly approved.
+                  </>
+                )}
               </p>
             </div>
           </div>

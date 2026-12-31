@@ -368,24 +368,31 @@ export default function ImageResizer() {
             )}
 
             {resizeMethod === "size" && (
-              <div className="flex gap-4">
-                <input
-                  type="number"
-                  min="1"
-                  step="any"
-                  placeholder="Target Size"
-                  value={targetSize}
-                  onChange={(e) => setTargetSize(e.target.value)}
-                  className="flex-1 bg-black/30 border border-white/10 p-3.5 rounded-xl"
-                />
-                <select
-                  value={sizeUnit}
-                  onChange={(e) => setSizeUnit(e.target.value)}
-                  className="bg-black/30 border border-white/10 p-3.5 rounded-xl"
-                >
-                  <option value="KB">KB</option>
-                  <option value="MB">MB</option>
-                </select>
+              <div className="space-y-2">
+                <div className="flex gap-4">
+                  <input
+                    type="number"
+                    min="1"
+                    step="any"
+                    placeholder="Target Size"
+                    value={targetSize}
+                    onChange={(e) => setTargetSize(e.target.value)}
+                    className="flex-1 bg-black/30 border border-white/10 p-3.5 rounded-xl"
+                  />
+                  <select
+                    value={sizeUnit}
+                    onChange={(e) => setSizeUnit(e.target.value)}
+                    className="bg-black/30 border border-white/10 p-3.5 rounded-xl"
+                  >
+                    <option value="KB">KB</option>
+                    <option value="MB">MB</option>
+                  </select>
+                </div>
+                {outputFormat === "png" && (
+                  <p className="text-xs text-yellow-300">
+                    Note: PNG is lossless, so Target File Size mode automatically encodes output as JPEG to reach your target size.
+                  </p>
+                )}
               </div>
             )}
           </div>

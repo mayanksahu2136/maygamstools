@@ -23,6 +23,10 @@ build/
 !.dev.vars.example
 worker-configuration.d.ts
 
+# AWS SAM build artifacts
+.aws-sam/
+aws-backend/.aws-sam/
+
 # Environment & secrets
 .env
 .env.local

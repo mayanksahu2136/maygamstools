@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import traceback
 from datetime import datetime, timezone
 from typing import Any, Dict
@@ -13,6 +14,12 @@ s3 = boto3.client("s3", region_name=os.environ.get("AWS_REGION_NAME") or os.envi
 BUCKET = os.environ["TEMP_BUCKET"]
 MODEL_PREFIX = os.environ.get("MODEL_PREFIX", "models/")
 EXPIRY = int(os.environ.get("PRESIGNED_EXPIRY_SECONDS", "900"))
+_SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _sanitize(name: str, fallback: str = "output.png") -> str:
+    cleaned = _SAFE_NAME_RE.sub("_", os.path.basename(name or fallback)).strip("._")
+    return cleaned[:120] or fallback
 
 
 def _write_status(job_id: str, payload: Dict[str, Any]) -> None:
@@ -37,12 +44,13 @@ def _ensure_model(filename: str) -> str:
 
 
 def _presign(key: str, download_filename: str) -> str:
+    safe_name = _sanitize(download_filename, "output.png")
     return s3.generate_presigned_url(
         "get_object",
         Params={
             "Bucket": BUCKET,
             "Key": key,
-            "ResponseContentDisposition": f'attachment; filename="{download_filename}"',
+            "ResponseContentDisposition": f'attachment; filename="{safe_name}"',
         },
         ExpiresIn=EXPIRY,
     )
@@ -52,8 +60,8 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     job_id = event["job_id"]
     task = event["task"]
     key = event["key"]
-    filename = event.get("filename", "output.png")
-    base_name = os.path.splitext(os.path.basename(filename))[0]
+    filename = _sanitize(event.get("filename", "output.png"), "output.png")
+    base_name = os.path.splitext(filename)[0] or "output"
 
     try:
         _write_status(job_id, {"status": "processing", "task": task, "progress": 25, "message": "Downloading input image..."})
@@ -72,7 +80,7 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                 bg_mode=event.get("bg_mode", "transparent"),
                 bg_color=event.get("bg_color", "#ffffff"),
             )
-            out_name = f"{base_name}_bg_removed.png"
+            out_name = _sanitize(f"{base_name}_bg_removed.png", "bg_removed.png")
             out_key = f"outputs/{job_id}/{out_name}"
             s3.put_object(Bucket=BUCKET, Key=out_key, Body=res["bytes"], ContentType=res["content_type"])
             _write_status(
@@ -105,7 +113,7 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                 denoise=float(event.get("denoise", 0.0)),
                 sharpness=float(event.get("sharpness", 0.0)),
             )
-            out_name = f"{base_name}_enhanced_{upscale}x.png"
+            out_name = _sanitize(f"{base_name}_enhanced_{upscale}x.png", "enhanced.png")
             out_key = f"outputs/{job_id}/{out_name}"
             s3.put_object(Bucket=BUCKET, Key=out_key, Body=res["bytes"], ContentType=res["content_type"])
             _write_status(
@@ -128,11 +136,6 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         else:
             raise ValueError(f"Unknown AI task: {task}")
 
-        # Clean up input upload after success
-        try:
-            s3.delete_object(Bucket=BUCKET, Key=key)
-        except Exception:
-            pass
         return {"ok": True, "job_id": job_id}
 
     except Exception as exc:
@@ -147,3 +150,10 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
             },
         )
         return {"ok": False, "job_id": job_id, "error": str(exc)}
+
+    finally:
+        # Always clean up the uploaded input object even on failure
+        try:
+            s3.delete_object(Bucket=BUCKET, Key=key)
+        except Exception:
+            pass
