@@ -17,9 +17,9 @@ for _p in (_PARENT_DIR, _THIS_DIR):
         sys.path.insert(0, _p)
 
 try:
-    from session_manager import SESSION_MANAGER
-except ImportError:
     from ai.session_manager import SESSION_MANAGER
+except ImportError:
+    from session_manager import SESSION_MANAGER
 
 SR_MODEL_SPECS: Dict[str, Dict[str, Any]] = {
     "realesr-general-x4v3": {

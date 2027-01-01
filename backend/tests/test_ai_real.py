@@ -25,7 +25,9 @@ from PIL import Image
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
+from ai.background_remover import engine as bg_engine
 from ai.background_remover.engine import remove_background_onnx
+from ai.photo_enhancer import engine as sr_engine
 from ai.photo_enhancer.engine import _tile_origins, enhance_photo_onnx
 from ai.session_manager import SESSION_MANAGER
 
@@ -96,7 +98,10 @@ def main():
     x4plus_path = os.path.join(models_dir, "Real-ESRGAN-x4plus.onnx")
     gfpgan_path = os.path.join(models_dir, "GFPGANv1.4.onnx")
 
-    # Ensure strict single-active-session memory mode
+    # Ensure both engines share the exact same singleton SESSION_MANAGER instance
+    assert bg_engine.SESSION_MANAGER is sr_engine.SESSION_MANAGER is SESSION_MANAGER, (
+        "SESSION_MANAGER singleton split across duplicate module imports!"
+    )
     SESSION_MANAGER.evict_all()
     assert SESSION_MANAGER.max_cached == 1, f"Expected max_cached=1, got {SESSION_MANAGER.max_cached}"
 
