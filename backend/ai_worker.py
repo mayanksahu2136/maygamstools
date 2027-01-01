@@ -21,21 +21,23 @@ for _p in (
 
 
 def _load_bg_engine():
-    try:
-        from bg_remover import MODEL_SPECS, remove_background_onnx
-        return MODEL_SPECS, remove_background_onnx
-    except ImportError:
-        from backend.ai.background_remover.engine import MODEL_SPECS, remove_background_onnx
-        return MODEL_SPECS, remove_background_onnx
+    for mod_path in ("ai.background_remover.engine", "bg_remover", "backend.ai.background_remover.engine"):
+        try:
+            mod = __import__(mod_path, fromlist=["MODEL_SPECS", "remove_background_onnx"])
+            return mod.MODEL_SPECS, mod.remove_background_onnx
+        except ImportError:
+            continue
+    raise ImportError("Could not import background remover engine from any known path")
 
 
 def _load_enhancer_engine():
-    try:
-        from photo_enhancer import SR_MODEL_SPECS, enhance_photo_onnx
-        return SR_MODEL_SPECS, enhance_photo_onnx
-    except ImportError:
-        from backend.ai.photo_enhancer.engine import SR_MODEL_SPECS, enhance_photo_onnx
-        return SR_MODEL_SPECS, enhance_photo_onnx
+    for mod_path in ("ai.photo_enhancer.engine", "photo_enhancer", "backend.ai.photo_enhancer.engine"):
+        try:
+            mod = __import__(mod_path, fromlist=["SR_MODEL_SPECS", "enhance_photo_onnx"])
+            return mod.SR_MODEL_SPECS, mod.enhance_photo_onnx
+        except ImportError:
+            continue
+    raise ImportError("Could not import photo enhancer engine from any known path")
 
 
 s3 = boto3.client("s3", region_name=os.environ.get("AWS_REGION_NAME") or os.environ.get("AWS_REGION") or "ap-south-1")
