@@ -205,10 +205,21 @@ def main():
     ai_worker._load_bg_engine = orig_loader
     results["timeout_and_oom"] = "PASS"
 
-    # 7. Job 404 & invalid sr_model 400
+    # 7. Job 404, invalid sr_model 400, and cross-user 403 job isolation
     assert api.lambda_handler(_http("GET", f"/api/v1/jobs/{'f' * 32}"), None)["statusCode"] == 404
     assert api.lambda_handler(_http("POST", "/api/v1/ai/enhance-photo", {"key": "uploads/a/b.jpg", "sr_model": "fake-lanczos"}), None)["statusCode"] == 400
-    results["not_found_and_validation"] = "PASS"
+    from config.settings import get_settings
+    from core.exceptions import ForbiddenError
+    from jobs.service import JobService
+    owned_jid = "1" * 32
+    s3_storage.write_job_status(owned_jid, {"status": "completed", "task": "remove-background", "owner_id": "user_alice"})
+    try:
+        JobService(get_settings()).get_status(owned_jid, owner_id="user_bob")
+        raise AssertionError("Expected ForbiddenError for cross-user job access")
+    except ForbiddenError:
+        pass
+    assert JobService(get_settings()).get_status(owned_jid, owner_id="user_alice")["owner_id"] == "user_alice"
+    results["auth_403_404_and_validation"] = "PASS"
 
     print("E2E AI API RESULTS:", json.dumps(results))
     if os.environ.get("GITHUB_ACTIONS") == "true":
