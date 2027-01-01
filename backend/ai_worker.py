@@ -10,7 +10,12 @@ import boto3
 
 # Support both flat Lambda container layout and monorepo imports
 _HERE = os.path.dirname(os.path.abspath(__file__))
-for _p in (_HERE, os.path.join(_HERE, "ai", "background_remover"), os.path.join(_HERE, "ai", "photo_enhancer")):
+for _p in (
+    _HERE,
+    os.path.join(_HERE, "ai"),
+    os.path.join(_HERE, "ai", "background_remover"),
+    os.path.join(_HERE, "ai", "photo_enhancer"),
+):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
@@ -26,11 +31,12 @@ def _load_bg_engine():
 
 def _load_enhancer_engine():
     try:
-        from photo_enhancer import enhance_photo_onnx
-        return enhance_photo_onnx
+        from photo_enhancer import SR_MODEL_SPECS, enhance_photo_onnx
+        return SR_MODEL_SPECS, enhance_photo_onnx
     except ImportError:
-        from backend.ai.photo_enhancer.engine import enhance_photo_onnx
-        return enhance_photo_onnx
+        from backend.ai.photo_enhancer.engine import SR_MODEL_SPECS, enhance_photo_onnx
+        return SR_MODEL_SPECS, enhance_photo_onnx
+
 
 s3 = boto3.client("s3", region_name=os.environ.get("AWS_REGION_NAME") or os.environ.get("AWS_REGION") or "ap-south-1")
 BUCKET = os.environ["TEMP_BUCKET"]
@@ -60,14 +66,13 @@ def _write_status(job_id: str, payload: Dict[str, Any]) -> None:
 
 def _ensure_model(filename: str) -> str:
     """Downloads ONNX weights from S3 models/ into /tmp, evicting older cached weights
-    if needed so total /tmp usage stays under AWS Lambda's free 512 MB ephemeral storage.
+    so total /tmp usage stays under AWS Lambda's free 512 MB ephemeral storage.
     """
     local_path = os.path.join("/tmp", filename)
     if os.path.exists(local_path):
         os.utime(local_path, None)
         return local_path
 
-    # Evict least-recently-used .onnx files when cached weights exceed ~280 MB before fetching
     cached = []
     total_bytes = 0
     for entry in os.listdir("/tmp"):
@@ -80,7 +85,7 @@ def _ensure_model(filename: str) -> str:
             except OSError:
                 pass
     cached.sort()
-    while total_bytes > 150 * 1024 * 1024 and cached:
+    while total_bytes > 120 * 1024 * 1024 and cached:
         _, sz, old_path = cached.pop(0)
         try:
             os.remove(old_path)
@@ -103,6 +108,18 @@ def _presign(key: str, download_filename: str) -> str:
         },
         ExpiresIn=EXPIRY,
     )
+
+
+def _error_code_for(exc: Exception) -> str:
+    if isinstance(exc, TimeoutError):
+        return "WORKER_TIMEOUT"
+    if isinstance(exc, MemoryError):
+        return "OUT_OF_MEMORY"
+    if isinstance(exc, FileNotFoundError):
+        return "MODEL_NOT_FOUND"
+    if isinstance(exc, ValueError):
+        return "VALIDATION_ERROR"
+    return "AI_PROCESSING_FAILED"
 
 
 def process_single_job(event: Dict[str, Any]) -> Dict[str, Any]:
@@ -155,11 +172,24 @@ def process_single_job(event: Dict[str, Any]) -> Dict[str, Any]:
                 },
             )
         elif task == "photo-enhancer":
-            enhance_photo_onnx = _load_enhancer_engine()
+            SR_MODEL_SPECS, enhance_photo_onnx = _load_enhancer_engine()
             upscale = int(event.get("upscale_factor", 2))
             face_restore = bool(event.get("face_restore", False))
-            _write_status(job_id, {"status": "processing", "task": task, "owner_id": owner_id, "progress": 40, "message": "Running Real-ESRGAN x4plus ONNX tiled inference..."})
-            esrgan_path = _ensure_model("Real-ESRGAN-x4plus.onnx")
+            sr_model = event.get("sr_model") or os.environ.get("SR_MODEL_DEFAULT", "realesr-general-x4v3")
+            if sr_model not in SR_MODEL_SPECS:
+                raise ValueError(f"Unsupported super-resolution model: {sr_model}")
+
+            _write_status(
+                job_id,
+                {
+                    "status": "processing",
+                    "task": task,
+                    "owner_id": owner_id,
+                    "progress": 40,
+                    "message": f"Running {SR_MODEL_SPECS[sr_model]['label']}...",
+                },
+            )
+            esrgan_path = _ensure_model(SR_MODEL_SPECS[sr_model]["filename"])
             gfpgan_path = _ensure_model("GFPGANv1.4.onnx") if face_restore else None
 
             res = enhance_photo_onnx(
@@ -170,6 +200,7 @@ def process_single_job(event: Dict[str, Any]) -> Dict[str, Any]:
                 gfpgan_model_path=gfpgan_path,
                 denoise=float(event.get("denoise", 0.0)),
                 sharpness=float(event.get("sharpness", 0.0)),
+                sr_model=sr_model,
             )
             out_name = _sanitize(f"{base_name}_enhanced_{upscale}x.png", "enhanced.png")
             out_key = f"{out_prefix}/{out_name}"
@@ -187,7 +218,14 @@ def process_single_job(event: Dict[str, Any]) -> Dict[str, Any]:
                     "original_height": res["original_height"],
                     "output_width": res["output_width"],
                     "output_height": res["output_height"],
+                    "faces_detected": res["faces_detected"],
                     "faces_restored": res["faces_restored"],
+                    "faces_aligned": res["faces_aligned"],
+                    "face_mae_delta": res["face_mae_delta"],
+                    "tiles_run": res["tiles_run"],
+                    "sr_model": res["sr_model"],
+                    "sr_ms": res["sr_ms"],
+                    "gfpgan_ms": res["gfpgan_ms"],
                     "size_bytes": len(res["bytes"]),
                     "model": res["model"],
                     "inference_ms": res["inference_ms"],
@@ -199,9 +237,20 @@ def process_single_job(event: Dict[str, Any]) -> Dict[str, Any]:
         return {"ok": True, "job_id": job_id}
 
     except Exception as exc:
-        print(json.dumps({"level": "error", "job_id": job_id, "task": task, "error": str(exc), "trace": traceback.format_exc()}))
-        _write_status(job_id, {"status": "failed", "task": task, "owner_id": owner_id, "progress": 0, "detail": str(exc)})
-        return {"ok": False, "job_id": job_id, "error": str(exc)}
+        err_code = _error_code_for(exc)
+        print(json.dumps({"level": "error", "job_id": job_id, "task": task, "error_code": err_code, "error": str(exc), "trace": traceback.format_exc()}))
+        _write_status(
+            job_id,
+            {
+                "status": "failed",
+                "task": task,
+                "owner_id": owner_id,
+                "progress": 0,
+                "error_code": err_code,
+                "detail": str(exc),
+            },
+        )
+        return {"ok": False, "job_id": job_id, "error_code": err_code, "error": str(exc)}
 
     finally:
         try:

@@ -453,12 +453,16 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
             upscale = _parse_int(body.get("upscale_factor"), 2, "upscale_factor")
             if upscale not in (2, 4):
                 raise ValidationError("upscale_factor must be 2 or 4")
+            sr_model = body.get("sr_model", "realesr-general-x4v3")
+            if sr_model not in ("realesr-general-x4v3", "realesrgan-x4plus"):
+                raise ValidationError("sr_model must be 'realesr-general-x4v3' or 'realesrgan-x4plus'")
             queued = job_service.enqueue(
                 "photo-enhancer",
                 {
                     "key": key,
                     "filename": sanitize_filename(body.get("filename") or "photo.png", "photo.png"),
                     "upscale_factor": upscale,
+                    "sr_model": sr_model,
                     "face_restore": bool(body.get("face_restore", False)),
                     "denoise": _parse_float(body.get("denoise"), 0.0, "denoise") or 0.0,
                     "sharpness": _parse_float(body.get("sharpness"), 0.0, "sharpness") or 0.0,

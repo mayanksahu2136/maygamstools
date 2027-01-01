@@ -13,6 +13,7 @@ import urllib.request
 MODELS = {
     "u2netp.onnx": "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx",
     "isnet-general-use.onnx": "https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx",
+    "realesr-general-x4v3.onnx": "https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/resolve/main/realesr-general-x4v3.onnx",
     "Real-ESRGAN-x4plus.onnx": "https://huggingface.co/qualcomm/Real-ESRGAN-x4plus/resolve/1e64a4ca8e3ba0ffa7d31aa78ac507eea02c4a06/Real-ESRGAN-x4plus.onnx",
     "GFPGANv1.4.onnx": "https://huggingface.co/Neus/GFPGANv1.4/resolve/main/GFPGANv1.4.onnx",
 }

@@ -8,6 +8,7 @@ ENV OMP_NUM_THREADS=2 \
 COPY backend/requirements-ai.txt ${LAMBDA_TASK_ROOT}/
 RUN pip install --no-cache-dir -r ${LAMBDA_TASK_ROOT}/requirements-ai.txt
 
+COPY backend/ai/session_manager.py ${LAMBDA_TASK_ROOT}/session_manager.py
 COPY backend/ai/photo_enhancer/engine.py ${LAMBDA_TASK_ROOT}/photo_enhancer.py
 COPY backend/ai_worker.py ${LAMBDA_TASK_ROOT}/ai_worker.py
 

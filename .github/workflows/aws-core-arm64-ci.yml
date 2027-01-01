@@ -216,19 +216,26 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ./onnx-models
-          key: onnx-models-v1-u2netp-isnet-realesrgan-gfpgan
+          key: onnx-models-v2-u2netp-isnet-generalx4v3-x4plus-gfpgan
 
       - name: Download open-source ONNX models
         run: python infrastructure/aws/scripts/fetch_models.py --download-dir ./onnx-models
 
-      - name: Run genuine ONNX inference tests (U2NetP, ISNet, Real-ESRGAN x4plus, GFPGAN v1.4)
+      - name: Run genuine ONNX inference, GFPGAN face restoration, memory & speed benchmarks
         env:
           MODELS_DIR: ./onnx-models
           REPORT_PATH: ./ai-benchmark-report.json
+          ORT_MAX_CACHED_SESSIONS: "1"
         run: |
           python backend/tests/test_ai_real.py
           echo "=== AI BENCHMARK REPORT ==="
           cat ./ai-benchmark-report.json
+
+      - name: Run E2E API + AI Worker workflows and failure-handling tests
+        env:
+          MODELS_DIR: ./onnx-models
+          ORT_MAX_CACHED_SESSIONS: "1"
+        run: python backend/tests/test_ai_e2e.py
 
       - name: Upload AI benchmark report
         uses: actions/upload-artifact@v4
