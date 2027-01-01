@@ -14,8 +14,9 @@ Metadata:
 Parameters:
   AllowedOrigin:
     Type: String
-    Default: http://localhost:5173
-    Description: Exact allowed CORS origin(s), comma-separated for Lambda, single URL for HTTP API/S3.
+    AllowedPattern: '^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$'
+    ConstraintDescription: Must be exactly one HTTP(S) origin with no trailing slash, path, wildcard, or comma-separated list (e.g. https://app.example.com).
+    Description: Single exact allowed CORS origin shared by S3, API Gateway HTTP API, and Lambda.
   EnableAiContainer:
     Type: String
     AllowedValues: ['true', 'false']
@@ -45,7 +46,7 @@ Globals:
         TEMP_BUCKET: !Ref TempFilesBucket
         ALLOWED_ORIGIN: !Ref AllowedOrigin
         AWS_REGION_NAME: !Ref AWS::Region
-        MAX_UPLOAD_MB: '95'
+        MAX_UPLOAD_MB: '50'
         PRESIGNED_EXPIRY_SECONDS: '900'
 
 Resources:
@@ -74,8 +75,7 @@ Resources:
         CorsRules:
           - AllowedOrigins:
               - !Ref AllowedOrigin
-              - http://localhost:5173
-            AllowedMethods: [GET, PUT, POST, HEAD]
+            AllowedMethods: [GET, POST, HEAD]
             AllowedHeaders: [Content-Type, Content-Length, x-amz-content-sha256]
             ExposedHeaders: [ETag, Content-Length]
             MaxAge: 3600
@@ -124,7 +124,6 @@ Resources:
       CorsConfiguration:
         AllowOrigins:
           - !Ref AllowedOrigin
-          - http://localhost:5173
         AllowMethods: [GET, POST, OPTIONS]
         AllowHeaders: [Content-Type, Accept, Authorization]
         ExposeHeaders: [Content-Disposition]

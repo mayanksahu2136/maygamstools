@@ -102,39 +102,29 @@ export async function uploadFileToS3(
     file_size: file.size,
   });
 
-  if (meta.method === "POST" && meta.fields) {
-    const task = FileSystem.createUploadTask(
-      meta.upload_url,
-      file.uri,
-      {
-        httpMethod: "POST",
-        uploadType: FileSystem.FileSystemUploadType.MULTIPART,
-        fieldName: "file",
-        parameters: meta.fields,
-        mimeType: meta.content_type,
-      },
-      (progress) => {
-        if (progress.totalBytesExpectedToSend > 0) {
-          onProgress?.(progress.totalBytesSent / progress.totalBytesExpectedToSend);
-        }
+  if (meta.method !== "POST" || !meta.fields) {
+    throw new Error("Server did not return a valid presigned POST upload policy");
+  }
+  const task = FileSystem.createUploadTask(
+    meta.upload_url,
+    file.uri,
+    {
+      httpMethod: "POST",
+      uploadType: FileSystem.FileSystemUploadType.MULTIPART,
+      fieldName: "file",
+      parameters: meta.fields,
+      mimeType: meta.content_type,
+    },
+    (progress) => {
+      if (progress.totalBytesExpectedToSend > 0) {
+        onProgress?.(progress.totalBytesSent / progress.totalBytesExpectedToSend);
       }
-    );
-    const result = await task.uploadAsync();
-    if (!result || result.status < 200 || result.status >= 300) {
-      throw new Error(`Upload failed (HTTP ${result?.status ?? "network error"})`);
     }
-    return meta.key;
+  );
+  const result = await task.uploadAsync();
+  if (!result || result.status < 200 || result.status >= 300) {
+    throw new Error(`Upload failed (HTTP ${result?.status ?? "network error"})`);
   }
-
-  const putResult = await FileSystem.uploadAsync(meta.upload_url, file.uri, {
-    httpMethod: "PUT",
-    uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-    headers: { "Content-Type": meta.content_type },
-  });
-  if (putResult.status < 200 || putResult.status >= 300) {
-    throw new Error(`Upload failed (HTTP ${putResult.status})`);
-  }
-  onProgress?.(1);
   return meta.key;
 }
 

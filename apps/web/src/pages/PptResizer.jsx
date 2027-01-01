@@ -47,7 +47,7 @@ export default function PptResizer() {
       return;
     }
     if (file.size > MAX_PPTX_SIZE) {
-      toast.error("Maximum file size is 95 MB");
+      toast.error("Maximum file size is 50 MB");
       e.target.value = "";
       return;
     }
@@ -188,8 +188,8 @@ export default function PptResizer() {
 
           <p className="text-xs text-green-400 mt-3">
             {IS_AWS
-              ? "Powered by AWS Lambda (python-pptx with ZIP CRC verification) + private S3."
-              : "Files ≤ 10 MB resize via /api/ppt-resizer; files 10–95 MB resize in browser via JSZip."}
+              ? "Powered by AWS Lambda (python-pptx with ZIP CRC verification) + private S3 (max 50 MB)."
+              : "Files ≤ 10 MB resize via /api/ppt-resizer; files 10–50 MB resize in browser via JSZip."}
           </p>
         </div>
 
@@ -211,7 +211,7 @@ export default function PptResizer() {
                 <FaUpload className="text-5xl text-purple-400 mb-5" />
                 <h2 className="text-2xl font-bold mb-2">Upload PowerPoint</h2>
                 <p className="text-gray-400 text-center">Click to select a .pptx file</p>
-                <p className="text-sm text-gray-500 mt-2">Maximum file size: 95 MB</p>
+                <p className="text-sm text-gray-500 mt-2">Maximum file size: 50 MB</p>
               </>
             ) : (
               <div className="text-center">

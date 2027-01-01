@@ -113,7 +113,7 @@ jobs:
       - name: Build Core Lambda inside Python 3.11 ARM64 Docker container
         working-directory: infrastructure/aws/sam
         run: |
-          sam build --use-container --parameter-overrides "EnableAiContainer=false"
+          sam build --use-container --parameter-overrides "AllowedOrigin=https://example.amplifyapp.com EnableAiContainer=false AuthEnabled=false"
 
       - name: Verify ARM64 ELF binaries, Makefile exclusions, and size limits
         run: |
@@ -180,12 +180,13 @@ jobs:
           docker run --rm --platform linux/arm64 \
             -v "$BUILD_DIR:/var/task:ro" \
             -e TEMP_BUCKET=test-placeholder \
-            -e ALLOWED_ORIGIN=http://localhost:5173 \
+            -e APP_ENV=production \
+            -e ALLOWED_ORIGIN=https://example.amplifyapp.com \
             -e AI_ENABLED=false \
             -e AUTH_ENABLED=false \
             --entrypoint python3 \
             public.ecr.aws/lambda/python:3.11 \
-            -c "import json, sys; sys.path.insert(0, '/var/task'); import lambda_handler, PIL._imaging, fitz, pptx, lxml.etree; r=lambda_handler.lambda_handler({'requestContext':{'http':{'method':'GET','path':'/api/v1/health'}}}, None); assert r['statusCode']==200; b=json.loads(r['body']); assert b['api_version']=='v1' and len(b['tools'])==8 and b['ai_container_enabled'] is False; print('PASS: Lambda ARM64 runtime import + /api/v1/health OK:', r['body'])"
+            -c "import json, sys; sys.path.insert(0, '/var/task'); import lambda_handler, PIL._imaging, fitz, pptx, lxml.etree; r=lambda_handler.lambda_handler({'requestContext':{'http':{'method':'GET','path':'/api/v1/health'}},'headers':{'origin':'https://example.amplifyapp.com'}}, None); assert r['statusCode']==200; assert r['headers']['Access-Control-Allow-Origin']=='https://example.amplifyapp.com'; b=json.loads(r['body']); assert b['api_version']=='v1' and b['limits']['pptx_max_mb']==50 and len(b['tools'])==8 and b['ai_container_enabled'] is False; print('PASS: Lambda ARM64 runtime import + /api/v1/health OK:', r['body'])"
 
       - name: Upload SAM build artifact for inspection (NOT deployed)
         uses: actions/upload-artifact@v4

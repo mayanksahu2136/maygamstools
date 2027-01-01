@@ -15,14 +15,17 @@ import lambda_handler as api
 from auth.rate_limit import SlidingWindowRateLimiter
 from auth.security import create_jwt, decode_jwt, hash_password, verify_password
 from auth.service import AuthService
-from config.settings import get_settings
+from config.settings import get_settings, validate_allowed_origin
 from core.exceptions import UnauthorizedError
 from core.image_ops import compress_image_bytes, convert_image_bytes, resize_image_bytes
 from core.pdf_ops import images_to_pdf, pdf_to_images
 from core.ppt_ops import resize_pptx_bytes
+import storage.s3_storage as s3_mod
 from storage.s3_storage import (
+    MAX_FILE_BYTES,
     assert_key_owner,
     create_presigned_upload,
+    download_bytes,
     make_output_key,
     make_upload_key,
     sanitize_filename,
@@ -167,6 +170,8 @@ def test_auth_hashing_jwt_and_rate_limiter():
     assert verify_password("WrongPass!", pw_hash) is False
 
     secret = "unit-test-secret-key-at-least-32-chars!"
+    os.environ["APP_ENV"] = "production"
+    os.environ["ALLOWED_ORIGIN"] = "https://main.example.amplifyapp.com"
     os.environ["AUTH_ENABLED"] = "true"
     os.environ["JWT_SECRET"] = secret
     try:
@@ -187,14 +192,95 @@ def test_auth_hashing_jwt_and_rate_limiter():
         os.environ["AUTH_ENABLED"] = "false"
         os.environ.pop("JWT_SECRET", None)
 
+    # AuthEnabled=true without JWT_SECRET must fail closed
+    os.environ["AUTH_ENABLED"] = "true"
+    try:
+        try:
+            get_settings()
+            raise AssertionError("Expected RuntimeError when JWT_SECRET missing")
+        except RuntimeError:
+            pass
+    finally:
+        os.environ["AUTH_ENABLED"] = "false"
+
     limiter = SlidingWindowRateLimiter(max_requests=2, window_seconds=60)
     assert limiter.allow("ip1") is True
     assert limiter.allow("ip1") is True
     assert limiter.allow("ip1") is False
 
 
+def test_cors_single_origin_validation():
+    for bad in ("", "https://a.com,https://b.com", "*", "https://a.com/", "ftp://a.com", "https://a.com/path"):
+        try:
+            validate_allowed_origin(bad, "production")
+            raise AssertionError(f"Expected error for invalid prod origin: {bad!r}")
+        except (ValueError, RuntimeError):
+            pass
+
+    assert validate_allowed_origin("", "development") == "http://localhost:5173"
+    assert validate_allowed_origin("http://localhost:5173", "development") == "http://localhost:5173"
+    assert validate_allowed_origin("https://main.example.amplifyapp.com", "production") == "https://main.example.amplifyapp.com"
+
+
+def test_presigned_post_and_pptx_boundary_limits():
+    captured = {}
+
+    class _MockS3:
+        def generate_presigned_post(self, Bucket, Key, Fields, Conditions, ExpiresIn):
+            captured.update({"Bucket": Bucket, "Key": Key, "Fields": Fields, "Conditions": Conditions, "ExpiresIn": ExpiresIn})
+            return {"url": f"https://{Bucket}.s3.amazonaws.com", "fields": {"key": Key, **Fields}}
+
+        def head_object(self, Bucket, Key):
+            return {"ContentLength": captured.get("mock_size", 0)}
+
+        def get_object(self, Bucket, Key):
+            class _B:
+                def read(self):
+                    return b"ok"
+            return {"Body": _B()}
+
+    orig_client = s3_mod.get_s3_client
+    orig_bucket = os.environ.get("TEMP_BUCKET")
+    s3_mod.get_s3_client = lambda: _MockS3()
+    os.environ["TEMP_BUCKET"] = "test-bucket"
+    try:
+        fifty_mb = 50 * 1024 * 1024
+        assert MAX_FILE_BYTES["pptx"] == fifty_mb
+
+        # Exact 50 MB boundary must pass
+        ok = create_presigned_upload("deck.pptx", "pptx", file_size=fifty_mb)
+        assert ok["method"] == "POST"
+        assert ok["max_bytes"] == fifty_mb
+        assert ["content-length-range", 1, fifty_mb] in captured["Conditions"]
+        assert {"Content-Type": ok["content_type"]} in captured["Conditions"]
+
+        # 50 MB + 1 byte must be rejected clearly
+        try:
+            create_presigned_upload("deck.pptx", "pptx", file_size=fifty_mb + 1)
+            raise AssertionError("Expected ValueError for 50 MB + 1 byte PPTX")
+        except ValueError as exc:
+            assert "50 MB" in str(exc)
+
+        # download_bytes boundary enforcement
+        captured["mock_size"] = fifty_mb
+        assert download_bytes("uploads/x/deck.pptx", "uploads/", max_bytes=fifty_mb) == b"ok"
+        captured["mock_size"] = fifty_mb + 1
+        try:
+            download_bytes("uploads/x/deck.pptx", "uploads/", max_bytes=fifty_mb)
+            raise AssertionError("Expected ValueError for oversized S3 object")
+        except ValueError:
+            pass
+    finally:
+        s3_mod.get_s3_client = orig_client
+        if orig_bucket is None:
+            os.environ.pop("TEMP_BUCKET", None)
+        else:
+            os.environ["TEMP_BUCKET"] = orig_bucket
+
+
 def test_api_v1_and_legacy_aliases_and_ai_disabled():
-    os.environ["ALLOWED_ORIGIN"] = "https://main.example.amplifyapp.com/"
+    os.environ["APP_ENV"] = "production"
+    os.environ["ALLOWED_ORIGIN"] = "https://main.example.amplifyapp.com"
     os.environ["AI_ENABLED"] = "false"
     os.environ["AI_FUNCTION_NAME"] = ""
     os.environ["SQS_QUEUE_URL"] = ""
@@ -206,8 +292,13 @@ def test_api_v1_and_legacy_aliases_and_ai_disabled():
         assert resp["headers"]["Access-Control-Allow-Origin"] == "https://main.example.amplifyapp.com"
         body = json.loads(resp["body"])
         assert body["api_version"] == "v1"
+        assert body["limits"]["pptx_max_mb"] == 50
         assert len(body["tools"]) == 8
         assert body["ai_container_enabled"] is False
+
+    # Unauthorized origin must NOT be echoed back
+    evil = api.lambda_handler(_http_event("GET", "/api/v1/health", origin="https://evil.example.com"), None)
+    assert "Access-Control-Allow-Origin" not in evil["headers"]
 
     for ai_path in (
         "/api/v1/ai/remove-background",

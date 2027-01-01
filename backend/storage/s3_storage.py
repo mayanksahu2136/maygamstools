@@ -26,7 +26,7 @@ CONTENT_TYPE_MAP = {
 MAX_FILE_BYTES = {
     "image": 20 * 1024 * 1024,
     "pdf": 50 * 1024 * 1024,
-    "pptx": 95 * 1024 * 1024,
+    "pptx": 50 * 1024 * 1024,
 }
 
 _SAFE_KEY_RE = re.compile(r"^(uploads|outputs|jobs|users)/[A-Za-z0-9._/\-]+$")

@@ -11,7 +11,7 @@ export const MAX_IMAGE_SIZE = 20 * 1024 * 1024; // 20 MB
 export const MAX_PDF_SIZE = 50 * 1024 * 1024; // 50 MB
 export const MAX_PDF_PAGES = 100;
 export const MAX_IMG_TO_PDF_FILES = 50;
-export const MAX_PPTX_SIZE = 95 * 1024 * 1024; // 95 MB
+export const MAX_PPTX_SIZE = 50 * 1024 * 1024; // 50 MB (aligned with AWS Lambda 1024 MB / 29 s safety cap)
 export const MAX_PPTX_EDGE_SIZE = 10 * 1024 * 1024;
 export const MAX_EDGE_JPG_PDF_TOTAL = 25 * 1024 * 1024;
 

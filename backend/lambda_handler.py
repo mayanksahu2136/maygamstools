@@ -63,14 +63,15 @@ def _parse_float(value: Any, default: Optional[float], name: str) -> Optional[fl
 def _cors_headers(event: Dict[str, Any], allowed_origins: tuple[str, ...]) -> Dict[str, str]:
     headers = event.get("headers") or {}
     req_origin = (headers.get("origin") or headers.get("Origin") or "").rstrip("/")
-    allow_origin = req_origin if req_origin in allowed_origins else allowed_origins[0]
-    return {
-        "Access-Control-Allow-Origin": allow_origin,
+    base = {
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type, Accept, Authorization",
         "Access-Control-Expose-Headers": "Content-Disposition",
         "Vary": "Origin",
     }
+    if req_origin and req_origin in allowed_origins:
+        base["Access-Control-Allow-Origin"] = req_origin
+    return base
 
 
 def _json(event: Dict[str, Any], status: int, body: Dict[str, Any], allowed_origins: tuple[str, ...]) -> Dict[str, Any]:
@@ -168,7 +169,7 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                     "limits": {
                         "image_max_mb": 20,
                         "pdf_max_mb": 50,
-                        "pptx_max_mb": 95,
+                        "pptx_max_mb": 50,
                         "pdf_max_pages": 100,
                         "img_to_pdf_max_files": MAX_IMG_TO_PDF,
                     },

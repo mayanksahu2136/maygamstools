@@ -32,6 +32,17 @@ for (const corePath of ["/health", "/tools", "/auth/register", "/auth/login", "/
   check(`Lambda handler routes ${corePath}`, lambdaSrc.includes(`"${corePath}"`));
 }
 
+// Stack 1 SAM template security & consistency invariants
+const tmpl = fs.readFileSync(path.join(root, "infrastructure/aws/sam/template.yaml"), "utf8");
+const limits = JSON.parse(fs.readFileSync(path.join(root, "shared/constants/limits.json"), "utf8"));
+check("SAM template has no hardcoded localhost:5173", !tmpl.includes("localhost:5173"));
+check("SAM template validates single AllowedOrigin via AllowedPattern", tmpl.includes("AllowedPattern: '^https?://"));
+check("SAM S3 CORS forbids PUT (uses [GET, POST, HEAD])", tmpl.includes("AllowedMethods: [GET, POST, HEAD]"));
+check("SAM MAX_UPLOAD_MB matches limits.json maxPptxMb (50)", limits.maxPptxMb === 50 && tmpl.includes("MAX_UPLOAD_MB: '50'"));
+check("SAM enables all 4 S3 PublicAccessBlock flags", ["BlockPublicAcls: true", "BlockPublicPolicy: true", "IgnorePublicAcls: true", "RestrictPublicBuckets: true"].every((f) => tmpl.includes(f)));
+check("SAM denies insecure HTTP transport on S3", tmpl.includes("aws:SecureTransport: 'false'"));
+check("SAM keeps EnableAiContainer and AuthEnabled default false", /EnableAiContainer:[\s\S]{0,120}Default: 'false'/.test(tmpl) && /AuthEnabled:[\s\S]{0,120}Default: 'false'/.test(tmpl));
+
 if (errors > 0) {
   console.error(`\nContract check failed with ${errors} error(s).`);
   process.exit(1);

@@ -1,5 +1,27 @@
 import os
+import re
 from dataclasses import dataclass
+
+_SINGLE_ORIGIN_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?$")
+
+
+def validate_allowed_origin(raw_origin: str, env: str) -> str:
+    """Validates that ALLOWED_ORIGIN contains exactly one clean HTTP(S) origin.
+    Never falls back to localhost implicitly in production.
+    """
+    value = (raw_origin or "").strip()
+    if not value:
+        if env in ("development", "dev", "local", "test"):
+            return "http://localhost:5173"
+        raise RuntimeError(
+            "ALLOWED_ORIGIN must be explicitly set to exactly one HTTP(S) origin in production"
+        )
+    if "," in value or "*" in value or not _SINGLE_ORIGIN_RE.match(value):
+        raise ValueError(
+            f"Invalid ALLOWED_ORIGIN '{value}': must be exactly one HTTP(S) origin "
+            "(no trailing slash, wildcard, path, or comma-separated list)"
+        )
+    return value
 
 
 @dataclass(frozen=True)
@@ -7,6 +29,7 @@ class Settings:
     env: str
     region: str
     temp_bucket: str
+    allowed_origin: str
     allowed_origins: tuple[str, ...]
     presigned_expiry_seconds: int
     ai_enabled: bool
@@ -22,27 +45,19 @@ class Settings:
 
 
 def get_settings() -> Settings:
-    raw_origins = os.environ.get("ALLOWED_ORIGIN", "http://localhost:5173")
-    origins = tuple(
-        sorted(
-            {
-                item.strip().rstrip("/")
-                for item in raw_origins.split(",")
-                if item.strip()
-            }
-            | {"http://localhost:5173"}
-        )
-    )
+    env = os.environ.get("APP_ENV", "production").strip().lower()
+    origin = validate_allowed_origin(os.environ.get("ALLOWED_ORIGIN", ""), env)
     auth_enabled = os.environ.get("AUTH_ENABLED", "false").lower() == "true"
     jwt_secret = os.environ.get("JWT_SECRET", "")
     if auth_enabled and len(jwt_secret) < 16:
         raise RuntimeError("JWT_SECRET (min 16 chars) must be set when AUTH_ENABLED=true")
 
     return Settings(
-        env=os.environ.get("APP_ENV", "production"),
+        env=env,
         region=os.environ.get("AWS_REGION_NAME") or os.environ.get("AWS_REGION") or "ap-south-1",
         temp_bucket=os.environ.get("TEMP_BUCKET", "").strip(),
-        allowed_origins=origins,
+        allowed_origin=origin,
+        allowed_origins=(origin,),
         presigned_expiry_seconds=min(3600, max(60, int(os.environ.get("PRESIGNED_EXPIRY_SECONDS", "900")))),
         ai_enabled=os.environ.get("AI_ENABLED", "false").lower() == "true",
         ai_function_name=os.environ.get("AI_FUNCTION_NAME", "").strip(),
