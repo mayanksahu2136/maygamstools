@@ -140,6 +140,7 @@ Resources:
     Type: AWS::Serverless::Function
     DependsOn: CoreProcessorLogGroup
     Metadata:
+      BuildMethod: makefile
       com.aws.cloudformation.Context:
         why: Centralized /api/v1/* handler serving Web, Android, and iOS from a single ARM64 ZIP Lambda (zero ECR storage cost).
         must: Keep Runtime explicit on this resource and preserve least-privilege S3 prefix scoping.

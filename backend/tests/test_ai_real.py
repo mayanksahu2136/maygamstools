@@ -22,7 +22,7 @@ from ai.background_remover.engine import remove_background_onnx
 from ai.photo_enhancer.engine import enhance_photo_onnx
 
 SAMPLE_URLS = {
-    "portrait": "https://raw.githubusercontent.com/xinntao/Real-ESRGAN/master/inputs/0014.jpg",
+    "portrait": "https://raw.githubusercontent.com/danielgatis/rembg/main/examples/girl-1.jpg",
     "object": "https://raw.githubusercontent.com/danielgatis/rembg/main/examples/animal-1.jpg",
     "multi": "https://raw.githubusercontent.com/danielgatis/rembg/main/examples/car-1.jpg",
 }
@@ -141,7 +141,19 @@ def main():
     with open(out_report, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2)
     print(f"Peak RSS: {report['peak_rss_mb']} MB. Report written to {out_report}")
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        compact = json.dumps(report, separators=(",", ":"))
+        print(f"::notice title=AI Benchmark Report::{compact[:3500]}")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        import traceback
+        tb = traceback.format_exc()
+        print(tb, file=sys.stderr)
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            one_line = f"{type(exc).__name__}: {exc} | {tb[-1200:]}".replace("%", "%25").replace("\r", "").replace("\n", " | ")
+            print(f"::error title=ONNX AI Test Failure::{one_line}")
+        sys.exit(1)

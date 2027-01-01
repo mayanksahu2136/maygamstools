@@ -115,21 +115,21 @@ jobs:
         run: |
           sam build --use-container --parameter-overrides "EnableAiContainer=false"
 
-      - name: Verify ARM64 ELF binaries, .samignore exclusions, and size limits
+      - name: Verify ARM64 ELF binaries, Makefile exclusions, and size limits
         run: |
           set -euo pipefail
           BUILD_DIR="infrastructure/aws/sam/.aws-sam/build/CoreProcessorFunction"
-          test -d "$BUILD_DIR"
-          test -f "$BUILD_DIR/lambda_handler.py"
-          test -d "$BUILD_DIR/core"
-          test -d "$BUILD_DIR/auth"
-          test -d "$BUILD_DIR/storage"
-          test -d "$BUILD_DIR/jobs"
-          test -d "$BUILD_DIR/config"
-          test ! -d "$BUILD_DIR/ai"
-          test ! -d "$BUILD_DIR/tests"
-          test ! -f "$BUILD_DIR/main.py"
-          test ! -f "$BUILD_DIR/ai_worker.py"
+          test -d "$BUILD_DIR" || { echo "::error::Missing $BUILD_DIR"; exit 1; }
+          test -f "$BUILD_DIR/lambda_handler.py" || { echo "::error::Missing lambda_handler.py"; exit 1; }
+          for req in core auth storage jobs config; do
+            test -d "$BUILD_DIR/$req" || { echo "::error::Missing required dir $req"; exit 1; }
+          done
+          for excl in ai tests venv main.py ai_worker.py; do
+            if [ -e "$BUILD_DIR/$excl" ]; then
+              echo "::error::Excluded path leaked into artifact: $excl"
+              exit 1
+            fi
+          done
 
           BAD_WIN=$(find "$BUILD_DIR" -type f \( -name "*.pyd" -o -name "*.dll" -o -name "*.exe" \) || true)
           if [ -n "$BAD_WIN" ]; then
@@ -165,12 +165,13 @@ jobs:
 
           cat > infrastructure/aws/sam/.aws-sam/build/artifact-report.txt <<EOF
           Architecture check: PASS (all $SO_COUNT .so* files are ELF ARM aarch64; 0 Windows binaries)
-          .samignore exclusions: PASS (no ai/, tests/, main.py, ai_worker.py)
+          Makefile exclusions: PASS (no ai/, tests/, venv/, main.py, ai_worker.py)
           Unzipped size: ${UNZIPPED_MB} MB (${UNZIPPED_BYTES} bytes) / 250 MB limit
           Zipped size: ${ZIPPED_MB} MB (${ZIPPED_BYTES} bytes)
           EnableAiContainer: false (verified)
           EOF
           cat infrastructure/aws/sam/.aws-sam/build/artifact-report.txt
+          echo "::notice title=ARM64 Artifact Report::so_count=$SO_COUNT unzipped=${UNZIPPED_MB}MB zipped=${ZIPPED_MB}MB exclusions=PASS"
 
       - name: Smoke-test imports inside official AWS Lambda Python 3.11 ARM64 image
         run: |
