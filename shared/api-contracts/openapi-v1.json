@@ -1,0 +1,64 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "MayGamsTools Shared API",
+    "version": "1.0.0",
+    "description": "Single versioned REST API (/api/v1) shared across Web (React/Vite), Android & iOS (React Native/Expo)."
+  },
+  "servers": [
+    { "url": "/api/v1", "description": "Same-origin or configured VITE_API_URL / EXPO_PUBLIC_API_URL" }
+  ],
+  "paths": {
+    "/health": {
+      "get": { "summary": "Service health, feature flags, and limits", "responses": { "200": { "description": "OK" } } }
+    },
+    "/tools": {
+      "get": { "summary": "Catalog of all supported MayGamsTools tools", "responses": { "200": { "description": "OK" } } }
+    },
+    "/auth/register": {
+      "post": { "summary": "Register user account (PBKDF2-SHA256 + JWT)", "responses": { "201": { "description": "Created" }, "400": { "description": "Invalid input" }, "409": { "description": "Email exists" } } }
+    },
+    "/auth/login": {
+      "post": { "summary": "Authenticate and receive access + refresh JWTs", "responses": { "200": { "description": "OK" }, "401": { "description": "Invalid credentials" } } }
+    },
+    "/auth/refresh": {
+      "post": { "summary": "Exchange refresh token for new access + refresh JWTs", "responses": { "200": { "description": "OK" }, "401": { "description": "Invalid token" } } }
+    },
+    "/auth/me": {
+      "get": { "summary": "Current authenticated user profile", "responses": { "200": { "description": "OK" }, "401": { "description": "Unauthorized" } } }
+    },
+    "/files/upload-url": {
+      "post": { "summary": "Issue short-lived S3 presigned POST policy scoped by user/anon prefix", "responses": { "200": { "description": "Presigned POST payload" }, "400": { "description": "Validation error" } } }
+    },
+    "/files/download": {
+      "get": { "summary": "Issue short-lived presigned GET URL for an owned output key", "responses": { "200": { "description": "Presigned GET URL" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" } } }
+    },
+    "/jobs/{job_id}": {
+      "get": { "summary": "Poll status and result of an async AI job", "responses": { "200": { "description": "Job status" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" } } }
+    },
+    "/images/resize": {
+      "post": { "summary": "Resize image (dimensions, percentage, social preset, target size)", "responses": { "200": { "description": "Resized image result" } } }
+    },
+    "/images/compress": {
+      "post": { "summary": "Compress image (JPG/WebP) by quality or target KB/MB", "responses": { "200": { "description": "Compressed image result" } } }
+    },
+    "/images/convert": {
+      "post": { "summary": "Convert image between JPG, PNG, and WebP formats", "responses": { "200": { "description": "Converted image result" } } }
+    },
+    "/documents/images-to-pdf": {
+      "post": { "summary": "Combine ordered images into a PDF (Fit/A4/Letter, orientation)", "responses": { "200": { "description": "Generated PDF" } } }
+    },
+    "/documents/pdf-to-images": {
+      "post": { "summary": "Render PDF pages to PNG/JPG/JPEG (100–300 DPI)", "responses": { "200": { "description": "Rendered page images" } } }
+    },
+    "/documents/resize-pptx": {
+      "post": { "summary": "Resize .pptx presentation slide dimensions with ZIP CRC check", "responses": { "200": { "description": "Resized PPTX" } } }
+    },
+    "/ai/remove-background": {
+      "post": { "summary": "Queue genuine ONNX segmentation job (U2NetP / ISNet)", "responses": { "202": { "description": "Accepted async job" }, "501": { "description": "AI worker disabled" } } }
+    },
+    "/ai/enhance-photo": {
+      "post": { "summary": "Queue genuine ONNX Real-ESRGAN x4plus (+ optional GFPGAN v1.4) job", "responses": { "202": { "description": "Accepted async job" }, "501": { "description": "AI worker disabled" } } }
+    }
+  }
+}

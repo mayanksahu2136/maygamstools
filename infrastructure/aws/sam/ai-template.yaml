@@ -1,0 +1,120 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  MayGamsTools SEPARATE Optional AI Worker Stack (ap-south-1).
+  NOT DEPLOYED until explicitly reviewed and approved!
+  Uses Amazon SQS (1M free req/mo) + DLQ + CPU ONNX Runtime Lambda Container
+  (no GPU, no EC2, no NAT Gateway, no ALB).
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+
+Parameters:
+  SharedBucketName:
+    Type: String
+    Description: Existing TempBucketName exported from maygamstools-aws-free core stack.
+  AiImageUri:
+    Type: String
+    Description: ECR image URI (tag or digest) built from backend/ai/Dockerfile.
+  LogRetentionDays:
+    Type: Number
+    Default: 7
+    AllowedValues: [1, 3, 5, 7, 14]
+
+Resources:
+  AiJobsDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub '${AWS::StackName}-dlq'
+      MessageRetentionPeriod: 345600
+
+  AiJobsQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub '${AWS::StackName}-jobs'
+      VisibilityTimeout: 360
+      MessageRetentionPeriod: 86400
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt AiJobsDeadLetterQueue.Arn
+        maxReceiveCount: 2
+
+  AiRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub '${AWS::StackName}-ai'
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 1,
+                "description": "Keep only the latest 1 image to minimize ECR storage cost",
+                "selection": {
+                  "tagStatus": "any",
+                  "countType": "imageCountMoreThan",
+                  "countNumber": 1
+                },
+                "action": { "type": "expire" }
+              }
+            ]
+          }
+
+  AiWorkerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-worker'
+      RetentionInDays: !Ref LogRetentionDays
+
+  AiWorkerFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: AiWorkerLogGroup
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-worker'
+      PackageType: Image
+      ImageUri: !Ref AiImageUri
+      Architectures:
+        - arm64
+      MemorySize: 3008
+      Timeout: 300
+      EphemeralStorage:
+        Size: 512
+      Environment:
+        Variables:
+          TEMP_BUCKET: !Ref SharedBucketName
+          MODEL_PREFIX: models/
+          BG_MODEL_DEFAULT: u2netp
+          ORT_INTRA_THREADS: '2'
+          PRESIGNED_EXPIRY_SECONDS: '900'
+      Policies:
+        - Statement:
+            - Sid: ReadOnnxModels
+              Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub 'arn:aws:s3:::${SharedBucketName}/models/*'
+            - Sid: ProcessTempObjects
+              Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+                - s3:DeleteObject
+              Resource:
+                - !Sub 'arn:aws:s3:::${SharedBucketName}/uploads/*'
+                - !Sub 'arn:aws:s3:::${SharedBucketName}/outputs/*'
+                - !Sub 'arn:aws:s3:::${SharedBucketName}/jobs/*'
+      Events:
+        AiJobsSqs:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt AiJobsQueue.Arn
+            BatchSize: 1
+
+Outputs:
+  AiJobsQueueUrl:
+    Description: SQS Queue URL to pass into Core stack AiQueueUrl parameter once approved.
+    Value: !Ref AiJobsQueue
+  AiRepositoryUri:
+    Description: Private ECR repository URI.
+    Value: !GetAtt AiRepository.RepositoryUri

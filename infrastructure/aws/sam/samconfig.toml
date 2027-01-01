@@ -1,0 +1,9 @@
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "maygamstools-aws-free"
+region = "ap-south-1"
+capabilities = "CAP_IAM"
+confirm_changeset = true
+resolve_s3 = true
+parameter_overrides = "AllowedOrigin=http://localhost:5173 EnableAiContainer=false AuthEnabled=false"

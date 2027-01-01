@@ -1,4 +1,4 @@
-name: AWS Core ARM64 Build & Verify
+name: MayGamsTools Monorepo & ARM64 AI CI
 
 on:
   push:
@@ -24,9 +24,10 @@ jobs:
       - name: Verify EnableAiContainer stays false and no paid infra exists
         run: |
           set -euo pipefail
-          grep -q "Default: 'false'" aws-backend/template.yaml
-          grep -q "EnableAiContainer=false" aws-backend/samconfig.toml
-          ! grep -qE "AWS::EC2::Instance|AWS::EC2::NatGateway|AWS::ElasticLoadBalancing|AWS::RDS::|AWS::WAF|AWS::DynamoDB::" aws-backend/template.yaml
+          grep -q "Default: 'false'" infrastructure/aws/sam/template.yaml
+          grep -q "EnableAiContainer=false" infrastructure/aws/sam/samconfig.toml
+          ! grep -qE "AWS::EC2::Instance|AWS::EC2::NatGateway|AWS::ElasticLoadBalancing|AWS::RDS::|AWS::WAF|AWS::DynamoDB::" infrastructure/aws/sam/template.yaml
+          ! grep -qE "AWS::EC2::Instance|AWS::EC2::NatGateway|AWS::ElasticLoadBalancing|AWS::RDS::|AWS::WAF|AWS::DynamoDB::" infrastructure/aws/sam/ai-template.yaml
           ! grep -qE "uses:[[:space:]]*aws-actions/configure-aws-credentials" .github/workflows/aws-core-arm64-ci.yml
           ! grep -qE "^[[:space:]]*sam[[:space:]]+deploy" .github/workflows/aws-core-arm64-ci.yml
           echo "PASS: Free-Plan safety checks and zero-deploy guard verified."
@@ -40,8 +41,8 @@ jobs:
           fi
           echo "PASS: 0 hardcoded secrets found."
 
-  frontend-and-cloudflare-check:
-    name: Frontend Lint/Build & Cloudflare Typecheck
+  web-mobile-and-cloudflare-check:
+    name: Web, Mobile, Contracts & Cloudflare Check
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -52,20 +53,29 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Install, lint, and build frontend
+      - name: Verify shared /api/v1 contract parity
+        run: node tests/verify-contracts.mjs
+
+      - name: Install, lint, and build web app
         run: |
-          npm --prefix frontend ci
-          npm --prefix frontend run lint
-          npm --prefix frontend run build
+          npm --prefix apps/web ci
+          npm --prefix apps/web run lint
+          npm --prefix apps/web run build
 
       - name: Verify existing Cloudflare Worker still typechecks
         run: |
           npm ci
-          npm run types
-          npm run typecheck
+          npm run types:worker
+          npm run typecheck:worker
+
+      - name: Validate and typecheck Expo mobile app foundation
+        run: |
+          node -e "for (const p of ['apps/mobile/package.json','apps/mobile/app.json','apps/mobile/tsconfig.json']) { JSON.parse(require('fs').readFileSync(p,'utf8')); console.log('Valid JSON:', p); }"
+          npm --prefix apps/mobile install --no-audit --no-fund --legacy-peer-deps
+          npm --prefix apps/mobile run typecheck
 
   aws-core-arm64-build:
-    name: SAM Validate, Pytest & Linux ARM64 Container Build
+    name: SAM Validate, Pytest & Linux ARM64 Core Build
     runs-on: ubuntu-24.04-arm
     steps:
       - name: Checkout repository
@@ -82,34 +92,45 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Run backend pytest suite (no AWS credentials required)
+      - name: Compile-check all Python files & run backend pytest suite
         run: |
           python -m pip install --upgrade pip
-          pip install -r aws-backend/core/requirements.txt boto3 pytest
-          python -m pytest -v aws-backend/tests/test_core.py
+          pip install -r backend/requirements-core.txt boto3 pytest
+          find backend infrastructure/aws/scripts -name "*.py" -print0 | xargs -0 python -m py_compile
+          python -m pytest -v backend/tests/test_core.py
 
       - name: Set up AWS SAM CLI (native aarch64 installer)
         uses: aws-actions/setup-sam@v2
         with:
           use-installer: true
 
-      - name: Validate and lint SAM template
+      - name: Validate and lint Core and AI SAM templates
         run: |
           sam --version
-          sam validate --template-file aws-backend/template.yaml --region ap-south-1 --lint
+          sam validate --template-file infrastructure/aws/sam/template.yaml --region ap-south-1 --lint
+          sam validate --template-file infrastructure/aws/sam/ai-template.yaml --region ap-south-1 --lint
 
       - name: Build Core Lambda inside Python 3.11 ARM64 Docker container
-        working-directory: aws-backend
+        working-directory: infrastructure/aws/sam
         run: |
           sam build --use-container --parameter-overrides "EnableAiContainer=false"
 
-      - name: Verify ARM64 ELF binaries and Lambda size limits
+      - name: Verify ARM64 ELF binaries, .samignore exclusions, and size limits
         run: |
           set -euo pipefail
-          BUILD_DIR="aws-backend/.aws-sam/build/CoreProcessorFunction"
+          BUILD_DIR="infrastructure/aws/sam/.aws-sam/build/CoreProcessorFunction"
           test -d "$BUILD_DIR"
+          test -f "$BUILD_DIR/lambda_handler.py"
+          test -d "$BUILD_DIR/core"
+          test -d "$BUILD_DIR/auth"
+          test -d "$BUILD_DIR/storage"
+          test -d "$BUILD_DIR/jobs"
+          test -d "$BUILD_DIR/config"
+          test ! -d "$BUILD_DIR/ai"
+          test ! -d "$BUILD_DIR/tests"
+          test ! -f "$BUILD_DIR/main.py"
+          test ! -f "$BUILD_DIR/ai_worker.py"
 
-          # Fail if any Windows binaries snuck in
           BAD_WIN=$(find "$BUILD_DIR" -type f \( -name "*.pyd" -o -name "*.dll" -o -name "*.exe" \) || true)
           if [ -n "$BAD_WIN" ]; then
             echo "FAIL: Found Windows binaries in Lambda artifact:"
@@ -117,7 +138,6 @@ jobs:
             exit 1
           fi
 
-          # Inspect every .so binary architecture
           SO_COUNT=0
           BAD_SO=0
           while IFS= read -r -d '' so; do
@@ -133,44 +153,85 @@ jobs:
           test "$SO_COUNT" -gt 0
           test "$BAD_SO" -eq 0
 
-          # Check unzipped size against AWS Lambda 250 MB (262,144,000 bytes) hard limit
           UNZIPPED_BYTES=$(du -sb "$BUILD_DIR" | awk '{print $1}')
           UNZIPPED_MB=$(awk "BEGIN {printf \"%.2f\", $UNZIPPED_BYTES / (1024*1024)}")
           echo "Unzipped CoreProcessorFunction size: ${UNZIPPED_MB} MB (${UNZIPPED_BYTES} bytes)"
           test "$UNZIPPED_BYTES" -lt 262144000
 
-          # Record zipped estimate as well
           (cd "$BUILD_DIR" && zip -qr "$GITHUB_WORKSPACE/core-lambda-arm64.zip" .)
           ZIPPED_BYTES=$(stat -c%s "$GITHUB_WORKSPACE/core-lambda-arm64.zip")
           ZIPPED_MB=$(awk "BEGIN {printf \"%.2f\", $ZIPPED_BYTES / (1024*1024)}")
           echo "Zipped artifact size: ${ZIPPED_MB} MB (${ZIPPED_BYTES} bytes)"
 
-          cat > aws-backend/.aws-sam/build/artifact-report.txt <<EOF
+          cat > infrastructure/aws/sam/.aws-sam/build/artifact-report.txt <<EOF
           Architecture check: PASS (all $SO_COUNT .so* files are ELF ARM aarch64; 0 Windows binaries)
+          .samignore exclusions: PASS (no ai/, tests/, main.py, ai_worker.py)
           Unzipped size: ${UNZIPPED_MB} MB (${UNZIPPED_BYTES} bytes) / 250 MB limit
           Zipped size: ${ZIPPED_MB} MB (${ZIPPED_BYTES} bytes)
           EnableAiContainer: false (verified)
           EOF
-          cat aws-backend/.aws-sam/build/artifact-report.txt
+          cat infrastructure/aws/sam/.aws-sam/build/artifact-report.txt
 
       - name: Smoke-test imports inside official AWS Lambda Python 3.11 ARM64 image
         run: |
           set -euo pipefail
-          BUILD_DIR="$PWD/aws-backend/.aws-sam/build/CoreProcessorFunction"
+          BUILD_DIR="$PWD/infrastructure/aws/sam/.aws-sam/build/CoreProcessorFunction"
           docker run --rm --platform linux/arm64 \
             -v "$BUILD_DIR:/var/task:ro" \
             -e TEMP_BUCKET=test-placeholder \
             -e ALLOWED_ORIGIN=http://localhost:5173 \
             -e AI_ENABLED=false \
+            -e AUTH_ENABLED=false \
             --entrypoint python3 \
             public.ecr.aws/lambda/python:3.11 \
-            -c "import sys; sys.path.insert(0, '/var/task'); import app, PIL._imaging, fitz, pptx, lxml.etree; r=app.lambda_handler({'requestContext':{'http':{'method':'GET','path':'/health'}}}, None); assert r['statusCode']==200; print('PASS: Lambda ARM64 runtime import + /health OK:', r['body'])"
+            -c "import json, sys; sys.path.insert(0, '/var/task'); import lambda_handler, PIL._imaging, fitz, pptx, lxml.etree; r=lambda_handler.lambda_handler({'requestContext':{'http':{'method':'GET','path':'/api/v1/health'}}}, None); assert r['statusCode']==200; b=json.loads(r['body']); assert b['api_version']=='v1' and len(b['tools'])==8 and b['ai_container_enabled'] is False; print('PASS: Lambda ARM64 runtime import + /api/v1/health OK:', r['body'])"
 
       - name: Upload SAM build artifact for inspection (NOT deployed)
         uses: actions/upload-artifact@v4
         with:
           name: aws-core-lambda-arm64
-          path: |
-            aws-backend/.aws-sam/build/
+          path: infrastructure/aws/sam/.aws-sam/build/
           include-hidden-files: true
+          retention-days: 7
+
+  ai-onnx-inference-test:
+    name: Real ONNX AI Inference & Benchmark (ARM64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install ONNX AI runtime dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements-ai.txt
+
+      - name: Cache ONNX model weights
+        uses: actions/cache@v4
+        with:
+          path: ./onnx-models
+          key: onnx-models-v1-u2netp-isnet-realesrgan-gfpgan
+
+      - name: Download open-source ONNX models
+        run: python infrastructure/aws/scripts/fetch_models.py --download-dir ./onnx-models
+
+      - name: Run genuine ONNX inference tests (U2NetP, ISNet, Real-ESRGAN x4plus, GFPGAN v1.4)
+        env:
+          MODELS_DIR: ./onnx-models
+          REPORT_PATH: ./ai-benchmark-report.json
+        run: |
+          python backend/tests/test_ai_real.py
+          echo "=== AI BENCHMARK REPORT ==="
+          cat ./ai-benchmark-report.json
+
+      - name: Upload AI benchmark report
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-onnx-benchmark-report
+          path: ./ai-benchmark-report.json
           retention-days: 7

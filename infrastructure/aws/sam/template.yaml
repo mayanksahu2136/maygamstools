@@ -1,0 +1,208 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  MayGamsTools Core Shared API Backend (ap-south-1, Free-Plan-Safe).
+  Single versioned /api/v1/* backend for Web, Android, and iOS.
+  Private S3 temp storage (1-day auto-expiry), HTTP API Gateway, Core Python 3.11
+  ARM64 ZIP Lambda (zero ECR cost), CloudWatch Logs (7-day retention).
+  AI worker infrastructure lives in the separate ai-template.yaml stack and is NOT created here.
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+
+Parameters:
+  AllowedOrigin:
+    Type: String
+    Default: http://localhost:5173
+    Description: Exact allowed CORS origin(s), comma-separated for Lambda, single URL for HTTP API/S3.
+  EnableAiContainer:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+    Description: Keep false in the core stack. AI worker lives in separate ai-template.yaml stack.
+  AiQueueUrl:
+    Type: String
+    Default: ''
+    Description: Optional SQS queue URL exported from the separate AI worker stack once approved.
+  AuthEnabled:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+    Description: Enable JWT authentication (requires JwtSecretParameterName or secret injection).
+  LogRetentionDays:
+    Type: Number
+    Default: 7
+    AllowedValues: [1, 3, 5, 7, 14]
+
+Globals:
+  Function:
+    Architectures:
+      - arm64
+    Tracing: PassThrough
+    Environment:
+      Variables:
+        TEMP_BUCKET: !Ref TempFilesBucket
+        ALLOWED_ORIGIN: !Ref AllowedOrigin
+        AWS_REGION_NAME: !Ref AWS::Region
+        MAX_UPLOAD_MB: '95'
+        PRESIGNED_EXPIRY_SECONDS: '900'
+
+Resources:
+  TempFilesBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Private short-lived storage for uploads, processed outputs, async job status JSON, and optional user auth records.
+        must: Keep all PublicAccessBlock flags true, SSE-S3 encryption, HTTPS-only bucket policy, and 1-day lifecycle auto-expiration on temp prefixes.
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins:
+              - !Ref AllowedOrigin
+              - http://localhost:5173
+            AllowedMethods: [GET, PUT, POST, HEAD]
+            AllowedHeaders: [Content-Type, Content-Length, x-amz-content-sha256]
+            ExposedHeaders: [ETag, Content-Length]
+            MaxAge: 3600
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireTempUploads
+            Status: Enabled
+            Prefix: uploads/
+            ExpirationInDays: 1
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+          - Id: ExpireTempOutputs
+            Status: Enabled
+            Prefix: outputs/
+            ExpirationInDays: 1
+          - Id: ExpireTempJobs
+            Status: Enabled
+            Prefix: jobs/
+            ExpirationInDays: 1
+
+  TempFilesBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref TempFilesBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt TempFilesBucket.Arn
+              - !Sub '${TempFilesBucket.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref AllowedOrigin
+          - http://localhost:5173
+        AllowMethods: [GET, POST, OPTIONS]
+        AllowHeaders: [Content-Type, Accept, Authorization]
+        ExposeHeaders: [Content-Disposition]
+        MaxAge: 3600
+
+  CoreProcessorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-core'
+      RetentionInDays: !Ref LogRetentionDays
+
+  CoreProcessorFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: CoreProcessorLogGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Centralized /api/v1/* handler serving Web, Android, and iOS from a single ARM64 ZIP Lambda (zero ECR storage cost).
+        must: Keep Runtime explicit on this resource and preserve least-privilege S3 prefix scoping.
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-core'
+      Runtime: python3.11
+      CodeUri: ../../../backend/
+      Handler: lambda_handler.lambda_handler
+      MemorySize: 1024
+      Timeout: 29
+      Environment:
+        Variables:
+          AI_ENABLED: !Ref EnableAiContainer
+          SQS_QUEUE_URL: !Ref AiQueueUrl
+          AUTH_ENABLED: !Ref AuthEnabled
+      Policies:
+        - Statement:
+            - Sid: TempBucketObjectsRW
+              Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+                - s3:DeleteObject
+              Resource:
+                - !Sub '${TempFilesBucket.Arn}/uploads/*'
+                - !Sub '${TempFilesBucket.Arn}/outputs/*'
+                - !Sub '${TempFilesBucket.Arn}/jobs/*'
+                - !Sub '${TempFilesBucket.Arn}/users/*'
+            - Sid: TempBucketScopedList
+              Effect: Allow
+              Action:
+                - s3:ListBucket
+              Resource: !GetAtt TempFilesBucket.Arn
+              Condition:
+                StringLike:
+                  s3:prefix:
+                    - 'jobs/*'
+                    - 'uploads/*'
+                    - 'users/*'
+      Events:
+        ApiV1Proxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/{proxy+}
+            Method: ANY
+        HealthAlias:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /health
+            Method: GET
+
+Outputs:
+  ApiUrl:
+    Description: Base HTTP API URL (append /api/v1 for clients).
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com'
+  TempBucketName:
+    Description: Private S3 bucket for temporary files and optional ONNX model weights.
+    Value: !Ref TempFilesBucket
+  TempBucketArn:
+    Description: ARN of the private S3 bucket (passed to separate AI worker stack once approved).
+    Value: !GetAtt TempFilesBucket.Arn
+  CoreFunctionArn:
+    Description: Core Python Lambda ARN.
+    Value: !GetAtt CoreProcessorFunction.Arn

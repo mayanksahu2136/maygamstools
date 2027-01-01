@@ -1,18 +1,20 @@
 {
-  "name": "maygamstools",
+  "name": "maygamstools-monorepo",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
-    "build:frontend": "npm --prefix frontend run build",
-    "build": "npm run build:frontend",
-    "dev": "npx wrangler dev",
-    "dev:frontend": "npm --prefix frontend run dev",
-    "types": "npx wrangler types worker-configuration.d.ts",
-    "typecheck": "npx tsc --noEmit",
-    "deploy": "npm run build:frontend && npx wrangler deploy",
-    "deploy:dry-run": "npm run build:frontend && npx wrangler deploy --dry-run",
-    "lint:frontend": "npm --prefix frontend run lint"
+    "build:web": "npm --prefix apps/web run build",
+    "build": "npm run build:web",
+    "dev:web": "npm --prefix apps/web run dev",
+    "dev:mobile": "npm --prefix apps/mobile start",
+    "dev:worker": "npx wrangler dev",
+    "lint:web": "npm --prefix apps/web run lint",
+    "typecheck:worker": "npx tsc --noEmit",
+    "typecheck:mobile": "npm --prefix apps/mobile run typecheck",
+    "types:worker": "npx wrangler types worker-configuration.d.ts",
+    "deploy:worker:dry-run": "npm run build:web && npx wrangler deploy --dry-run",
+    "test:contracts": "node tests/verify-contracts.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.4"

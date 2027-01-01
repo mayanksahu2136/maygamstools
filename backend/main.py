@@ -1,24 +1,57 @@
-from fastapi import FastAPI
+"""FastAPI wrapper exposing the exact same /api/v1/* handlers as AWS Lambda for local/container runs."""
+import json
+import os
+import sys
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
-from routers.image_to_pdf import router as image_to_pdf_router
-from routers.pdf_to_image import router as pdf_to_image_router
-from routers.image_resizer import router as image_resizer_router
-from routers.background_remover import router as background_remover_router
-from routers.photo_enhancer import router as photo_enhancer_router
+_BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
+if _BACKEND_DIR not in sys.path:
+    sys.path.insert(0, _BACKEND_DIR)
 
-app = FastAPI()
+from config.settings import get_settings
+from lambda_handler import lambda_handler
+
+settings = get_settings()
+
+app = FastAPI(
+    title="MayGamsTools Shared API",
+    version="1.0.0",
+    description="Unified /api/v1 REST API shared across Web, Android, and iOS.",
+    docs_url="/docs",
+    openapi_url="/openapi.json",
+)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=list(settings.allowed_origins),
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Accept", "Authorization"],
 )
 
-app.include_router(image_to_pdf_router)
-app.include_router(pdf_to_image_router)
-app.include_router(image_resizer_router)
-app.include_router(photo_enhancer_router)
-app.include_router(background_remover_router)
+
+@app.api_route("/{full_path:path}", methods=["GET", "POST", "OPTIONS"])
+async def dispatch(full_path: str, request: Request):
+    raw_body = await request.body()
+    event = {
+        "requestContext": {
+            "http": {
+                "method": request.method,
+                "path": f"/{full_path}",
+                "sourceIp": request.client.host if request.client else "unknown",
+            }
+        },
+        "headers": dict(request.headers),
+        "queryStringParameters": dict(request.query_params),
+        "body": raw_body.decode("utf-8") if raw_body else None,
+        "isBase64Encoded": False,
+    }
+    resp = lambda_handler(event, None)
+    status = resp["statusCode"]
+    if status == 204:
+        return JSONResponse(status_code=204, content=None, headers=resp.get("headers", {}))
+    content = json.loads(resp["body"]) if resp.get("body") else {}
+    return JSONResponse(status_code=status, content=content, headers=resp.get("headers", {}))

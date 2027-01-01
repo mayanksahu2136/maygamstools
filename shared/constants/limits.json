@@ -1,0 +1,21 @@
+{
+  "maxImageBytes": 20971520,
+  "maxImageMb": 20,
+  "maxPdfBytes": 52428800,
+  "maxPdfMb": 50,
+  "maxPdfPages": 100,
+  "maxPdfPagesAt300Dpi": 30,
+  "maxPptxBytes": 99614720,
+  "maxPptxMb": 95,
+  "maxPptxDimensionInches": 56,
+  "maxImagesToPdf": 50,
+  "maxImageOutputDimension": 16384,
+  "maxImageOutputPixels": 64000000,
+  "maxAiInputPixels": 4000000,
+  "allowedImageExtensions": [".jpg", ".jpeg", ".png", ".webp"],
+  "allowedPdfExtensions": [".pdf"],
+  "allowedPptxExtensions": [".pptx"],
+  "presignedUrlExpirySeconds": 900,
+  "accessTokenTtlSeconds": 900,
+  "refreshTokenTtlSeconds": 604800
+}

@@ -1,0 +1,9 @@
+[
+  { "id": "instagram_post", "label": "Instagram Post", "width": 1080, "height": 1080 },
+  { "id": "instagram_portrait", "label": "Instagram Portrait", "width": 1080, "height": 1350 },
+  { "id": "instagram_story", "label": "Instagram Story / Reel", "width": 1080, "height": 1920 },
+  { "id": "youtube_thumbnail", "label": "YouTube Thumbnail", "width": 1280, "height": 720 },
+  { "id": "facebook_post", "label": "Facebook Post", "width": 1200, "height": 630 },
+  { "id": "linkedin_post", "label": "LinkedIn Post", "width": 1200, "height": 627 },
+  { "id": "linkedin_banner", "label": "LinkedIn Banner", "width": 1584, "height": 396 }
+]

@@ -1,0 +1,37 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "TempBucketObjectsRW",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": [
+        "arn:aws:s3:::maygamstools-temp-placeholder/uploads/*",
+        "arn:aws:s3:::maygamstools-temp-placeholder/outputs/*",
+        "arn:aws:s3:::maygamstools-temp-placeholder/jobs/*",
+        "arn:aws:s3:::maygamstools-temp-placeholder/users/*"
+      ]
+    },
+    {
+      "Sid": "TempBucketScopedList",
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket"
+      ],
+      "Resource": "arn:aws:s3:::maygamstools-temp-placeholder",
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": [
+            "jobs/*",
+            "uploads/*",
+            "users/*"
+          ]
+        }
+      }
+    }
+  ]
+}

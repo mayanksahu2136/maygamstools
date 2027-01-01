@@ -482,7 +482,22 @@ export default {
       });
     }
 
-    const route = pathname === "/api" ? "/" : pathname.slice("/api".length);
+    let route = pathname === "/api" ? "/" : pathname.slice("/api".length);
+    if (route.startsWith("/v1")) {
+      route = route.slice(3) || "/";
+    }
+    const v1Aliases: Record<string, string> = {
+      "/images/resize": "/image-resizer",
+      "/images/compress": "/image-resizer",
+      "/images/convert": "/image-resizer",
+      "/documents/images-to-pdf": "/img-to-pdf",
+      "/documents/pdf-to-images": "/pdf-to-img",
+      "/documents/resize-pptx": "/ppt-resizer",
+      "/ai/remove-background": "/remove-background",
+      "/ai/enhance-photo": "/photo-enhancer",
+      "/files/upload-url": "/upload-url",
+    };
+    route = v1Aliases[route] || route;
     const startMs = Date.now();
     let response: Response;
 

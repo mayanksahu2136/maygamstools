@@ -1,0 +1,82 @@
+[
+  {
+    "id": "image-resizer",
+    "name": "Image Resizer",
+    "webRoute": "/tools/image-resizer",
+    "mobileScreen": "ImageResizer",
+    "apiEndpoint": "/api/v1/images/resize",
+    "engine": "core",
+    "async": false,
+    "description": "Resize by dimensions, aspect ratio lock, percentage, social presets, or target file size."
+  },
+  {
+    "id": "image-compressor",
+    "name": "Image Compressor",
+    "webRoute": "/tools/image-compressor",
+    "mobileScreen": "ImageCompressor",
+    "apiEndpoint": "/api/v1/images/compress",
+    "engine": "core",
+    "async": false,
+    "description": "Compress JPG and WebP images by quality level or exact target KB/MB."
+  },
+  {
+    "id": "image-converter",
+    "name": "Image Converter",
+    "webRoute": "/tools/image-converter",
+    "mobileScreen": "ImageConverter",
+    "apiEndpoint": "/api/v1/images/convert",
+    "engine": "core",
+    "async": false,
+    "description": "Convert between JPG, PNG, and WebP formats with proper alpha handling."
+  },
+  {
+    "id": "image-to-pdf",
+    "name": "Image to PDF",
+    "webRoute": "/tools/image-to-pdf",
+    "mobileScreen": "ImageToPdf",
+    "apiEndpoint": "/api/v1/documents/images-to-pdf",
+    "engine": "core",
+    "async": false,
+    "description": "Combine and reorder multiple images into a properly sized PDF."
+  },
+  {
+    "id": "pdf-to-images",
+    "name": "PDF to Images",
+    "webRoute": "/tools/pdf-to-image",
+    "mobileScreen": "PdfToImages",
+    "apiEndpoint": "/api/v1/documents/pdf-to-images",
+    "engine": "core",
+    "async": false,
+    "description": "Render single or multi-page PDFs to PNG/JPG/JPEG at 100–300 DPI."
+  },
+  {
+    "id": "ppt-resizer",
+    "name": "PPT Resizer",
+    "webRoute": "/ppt-resizer",
+    "mobileScreen": "PptResizer",
+    "apiEndpoint": "/api/v1/documents/resize-pptx",
+    "engine": "core",
+    "async": false,
+    "description": "Resize .pptx presentations to 16:9, 4:3, A4, or custom dimensions with ZIP integrity validation."
+  },
+  {
+    "id": "background-remover",
+    "name": "Background Remover",
+    "webRoute": "/tools/background-remover",
+    "mobileScreen": "BackgroundRemover",
+    "apiEndpoint": "/api/v1/ai/remove-background",
+    "engine": "ai-bg-remover",
+    "async": true,
+    "description": "ONNX Runtime segmentation (U2NetP / ISNet) with edge refinement and transparent/white/custom backgrounds."
+  },
+  {
+    "id": "photo-enhancer",
+    "name": "AI Photo Enhancer",
+    "webRoute": "/tools/photo-enhancer",
+    "mobileScreen": "PhotoEnhancer",
+    "apiEndpoint": "/api/v1/ai/enhance-photo",
+    "engine": "ai-photo-enhancer",
+    "async": true,
+    "description": "Real-ESRGAN x4plus ONNX tiled super-resolution (2x/4x), optional GFPGAN v1.4 face restoration, denoising, and sharpening."
+  }
+]
